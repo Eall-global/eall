@@ -1439,23 +1439,16 @@ const ProfilePage = () => {
             {/* ---------------- SUB-VIEW: COUPONS & OFFERS ---------------- */}
             {effectiveView === "coupons" && (
               <div className="space-y-3">
-                <div
-                  className="rounded-2xl bg-[#091A32] p-2.5 sm:p-3 space-y-2.5 shadow-sm"
-                  style={{
-                    backgroundImage:
-                      "repeating-linear-gradient(135deg, rgba(14,165,233,0.09) 0px, rgba(14,165,233,0.09) 2px, transparent 2px, transparent 14px)",
-                  }}
-                >
-                  {coupons.map((c, idx) => (
-                    <CouponTicketCard
-                      key={c.id || c.code}
-                      coupon={c}
-                      copied={copiedCoupon === c.code}
-                      onCopy={handleCopyCoupon}
-                      accentVariant={idx % 2 === 1 ? "highlight" : "primary"}
-                    />
-                  ))}
-                </div>
+                {coupons.map((c, idx) => (
+                  <CouponTicketCard
+                    key={c.id || c.code}
+                    coupon={c}
+                    copied={copiedCoupon === c.code}
+                    onCopy={handleCopyCoupon}
+                    accentVariant={idx % 2 === 1 ? "highlight" : "primary"}
+                    surfaceBg="bg-slate-50"
+                  />
+                ))}
               </div>
             )}
 

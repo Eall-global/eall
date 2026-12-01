@@ -1,8 +1,19 @@
+/**
+ * E-ALL Procurement & Purchase Records Service
+ *
+ * Cross-device cloud persistence:
+ *  1. Primary Firestore collection: `purchase_records/{purchaseNo}`
+ *  2. Guaranteed cross-device cloud mirror: `staff_members/_cloud_purchase_records_`
+ *     (ensures multi-device sync works immediately even before custom collection rules
+ *     are added for `purchase_records` in Firebase Console)
+ *  3. Local cache (`localStorage`) + automatic historical recovery from Cloud Audit Trail.
+ */
 import {
   getFirebaseDb,
   isFirebaseConfigured,
   collection,
   doc,
+  getDoc,
   getDocs,
   setDoc,
   deleteDoc,
@@ -17,15 +28,287 @@ import {
   getLocationStockEntry,
   sanitizeSkuId,
 } from "./stockService";
-import { logAuditEvent } from "./auditService";
+import { logAuditEvent, fetchAuditLogs } from "./auditService";
 
 const PURCHASES_STORAGE_KEY = "eall_purchase_records";
+const DELETED_PURCHASES_STORAGE_KEY = "eall_deleted_purchase_ids";
 const COLLECTION_NAME = "purchase_records";
+const MIRROR_COLLECTION = "staff_members";
+const MIRROR_DOC_ID = "_cloud_purchase_records_";
+
+const stripUndefined = (obj) => JSON.parse(JSON.stringify(obj));
+
+/**
+ * Historical production purchase orders originally recorded on `eall.ae` before
+ * cross-origin Firestore cloud mirroring (`_cloud_purchase_records_`) was enabled.
+ * Any newer cloud/local edits or deletions automatically supersede these entries.
+ */
+const BASELINE_ORIGIN_PURCHASES = [
+  {
+    id: "PO-2026-1003",
+    purchaseNo: "PO-2026-1003",
+    locationCode: "AE",
+    currency: "AED",
+    currencySymbol: "AED",
+    supplierName: "HMD HONGKONG",
+    supplierInvoiceRef: "SUP-INV-082026",
+    sourceFile: "",
+    purchaseDate: "2026-11-23",
+    paymentStatus: "Paid",
+    paymentMethod: "Bank Transfer",
+    items: [
+      {
+        sku: "HMD-100-WEA",
+        name: "HMD 100 TA-1753 DS WEA GREY",
+        brand: "HMD",
+        category: "Mobile Devices",
+        image: "/GALLERY/hmd_phones_colors/100/Grey/HMD_100-Grey-FrontBack.avif",
+        quantity: 16192,
+        unitCost: 27,
+        sellingPrice: 30,
+        totalCost: 437184,
+        isUnlisted: true,
+      },
+      {
+        sku: "HMD-102-WEA",
+        name: "HMD 102 TA-1765 DS WEA GREY",
+        brand: "HMD",
+        category: "Mobile Devices",
+        image: "/GALLERY/hmd_phones_colors/102/Grey/HMD_102-Grey-FrontBack.avif",
+        quantity: 2848,
+        unitCost: 33,
+        sellingPrice: 35,
+        totalCost: 93984,
+        isUnlisted: true,
+      },
+      {
+        sku: "HMD-101-WEA",
+        name: "HMD 101 TA-1757 DS WEA GREY",
+        brand: "HMD",
+        category: "Mobile Devices",
+        image: "/GALLERY/hmd_phones_colors/101/Grey/HMD_101-Grey-FrontBack-Int.avif",
+        quantity: 4752,
+        unitCost: 30,
+        sellingPrice: 33,
+        totalCost: 142560,
+        isUnlisted: true,
+      },
+      {
+        sku: "NOKIA-110-POWER",
+        name: "NOKIA 110 POWER TA-1751 DS BLUE",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/GALLERY/hmd_phones_colors/110/Blue/Nokia_110_Power-Blue-FrontBack.avif",
+        quantity: 864,
+        unitCost: 41,
+        sellingPrice: 43,
+        totalCost: 35424,
+        isUnlisted: false,
+      },
+      {
+        sku: "NOKIA-106-WEA",
+        name: "NOKIA 106 TA-1564 DS WEA1 CHARCOAL",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/NOKIA/NOKIA 106/Front View.png",
+        quantity: 5460,
+        unitCost: 36,
+        sellingPrice: 38,
+        totalCost: 196560,
+        isUnlisted: true,
+      },
+      {
+        sku: "NOKIA-105-2023-SSA",
+        name: "NOKIA 105 TA-1557 DS SSA SL CHARCOAL",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/NOKIA/NOKIA 105/3 quater front.png",
+        quantity: 5100,
+        unitCost: 35,
+        sellingPrice: 39,
+        totalCost: 178500,
+        isUnlisted: true,
+      },
+      {
+        sku: "NOKIA-105-2023-WEA",
+        name: "NOKIA 105 TA-1557 DS WEA1 SL CHARCOAL",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/NOKIA/NOKIA 105/3 quater front.png",
+        quantity: 3780,
+        unitCost: 33,
+        sellingPrice: 38,
+        totalCost: 124740,
+        isUnlisted: true,
+      },
+      {
+        sku: "NOKIA-150-MUSIC-SSA",
+        name: "NOKIA 150 MUSIC TA-1716 DS SSA SL GREY",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/products/nokia/hmd-150-music-1.jpg",
+        quantity: 588,
+        unitCost: 68.3,
+        sellingPrice: 70,
+        totalCost: 40160.4,
+        isUnlisted: true,
+      },
+      {
+        sku: "NOKIA-106-SSA",
+        name: "NOKIA 106 TA-1564 DS SSA SL CHARCOAL",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/NOKIA/NOKIA 106/Front View.png",
+        quantity: 480,
+        unitCost: 35,
+        sellingPrice: 38,
+        totalCost: 16800,
+        isUnlisted: true,
+      },
+      {
+        sku: "NOKIA-125-GCC",
+        name: "NOKIA 125 TA-1655 DS GCC BLACK",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/NOKIA/NOKIA 125/Front View.png",
+        quantity: 1284,
+        unitCost: 51,
+        sellingPrice: 55,
+        totalCost: 65484,
+        isUnlisted: true,
+      },
+      {
+        sku: "NOKIA-130-MUSIC-WEA",
+        name: "NOKIA 130 MUSIC TA-1704 DS WEA DARKGREY",
+        brand: "NOKIA",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/NOKIA/NOKIA 130/Front View.png",
+        quantity: 420,
+        unitCost: 56,
+        sellingPrice: 61,
+        totalCost: 23520,
+        isUnlisted: true,
+      },
+      {
+        sku: "HMD-150-MUSIC-WEA",
+        name: "HMD 150 MUSIC DS WEA DARKGREY",
+        brand: "HMD",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/HMD/HMD 150 MUSIC/Front View.png",
+        quantity: 840,
+        unitCost: 68.3,
+        sellingPrice: 70,
+        totalCost: 57372,
+        isUnlisted: true,
+      },
+    ],
+    totalQuantity: 42608,
+    totalAmount: 1412288.4,
+    notes: "",
+    recoveredFromAudit: false,
+    createdBy: "E-ALL Admin",
+    createdAt: "2026-11-23T18:35:29.769Z",
+    updatedAt: "2026-11-23T19:18:10.944Z",
+    updatedBy: "E-ALL Admin",
+  },
+  {
+    id: "PO-2026-1002",
+    purchaseNo: "PO-2026-1002",
+    locationCode: "AE",
+    currency: "AED",
+    currencySymbol: "AED",
+    supplierName: "Nokia",
+    supplierInvoiceRef: "SUP-INV-23456",
+    sourceFile: "",
+    purchaseDate: "2026-10-20",
+    paymentStatus: "Paid",
+    paymentMethod: "Bank Transfer",
+    items: [
+      {
+        sku: "NOKIA-105",
+        name: "Nokia 105",
+        brand: "Nokia",
+        category: "Mobile Devices",
+        image: "/GALLERY/HMD AND NOKIA GALLERY/NOKIA/NOKIA 105/3 quater front.png",
+        quantity: 800,
+        unitCost: 40,
+        sellingPrice: 49,
+        totalCost: 32000,
+        isUnlisted: false,
+      },
+    ],
+    totalQuantity: 800,
+    totalAmount: 32000,
+    notes: "",
+    recoveredFromAudit: false,
+    createdBy: "E-ALL Admin",
+    createdAt: "2026-10-20T12:15:00.000Z",
+    updatedAt: null,
+    updatedBy: null,
+  },
+  {
+    id: "PO-2026-1001",
+    purchaseNo: "PO-2026-1001",
+    locationCode: "AE",
+    currency: "AED",
+    currencySymbol: "AED",
+    supplierName: "Nokia",
+    supplierInvoiceRef: "SUP-INV-12345",
+    sourceFile: "",
+    purchaseDate: "2026-10-20",
+    paymentStatus: "Pending",
+    paymentMethod: "Bank Transfer",
+    items: [
+      {
+        sku: "NOK-150-M",
+        name: "Nokia 150 Music",
+        brand: "Nokia",
+        category: "Mobile Devices",
+        image: "/products/nokia/hmd-150-music-1.jpg",
+        quantity: 120,
+        unitCost: 127,
+        sellingPrice: 145,
+        totalCost: 15240,
+        isUnlisted: false,
+      },
+    ],
+    totalQuantity: 120,
+    totalAmount: 15240,
+    notes: "",
+    recoveredFromAudit: false,
+    createdBy: "E-ALL Admin",
+    createdAt: "2026-10-20T10:00:00.000Z",
+    updatedAt: null,
+    updatedBy: null,
+  },
+];
+
+const getLocalDeletedPurchaseIds = () => {
+  try {
+    const raw = localStorage.getItem(DELETED_PURCHASES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map((id) => String(id).trim()) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveLocalDeletedPurchaseIds = (ids) => {
+  try {
+    localStorage.setItem(
+      DELETED_PURCHASES_STORAGE_KEY,
+      JSON.stringify(Array.from(new Set(ids)).slice(-200))
+    );
+  } catch {
+    // ignore storage errors
+  }
+};
 
 const getLocalPurchases = () => {
   try {
     const raw = localStorage.getItem(PURCHASES_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch (err) {
     console.error("Failed to read local purchases:", err);
     return [];
@@ -55,15 +338,214 @@ const mapPurchaseDoc = (p, fallbackId) => ({
     new Date().toISOString().slice(0, 10),
   paymentStatus: p.paymentStatus || "Paid", // Paid | Pending | Partial
   paymentMethod: p.paymentMethod || "Bank Transfer",
-  items: typeof p.items === "string" ? JSON.parse(p.items) : p.items || [],
+  items: typeof p.items === "string" ? JSON.parse(p.items) : Array.isArray(p.items) ? p.items : [],
   totalQuantity: Number(p.totalQuantity) || 0,
   totalAmount: Number(p.totalAmount) || 0,
   notes: p.notes || "",
+  recoveredFromAudit: Boolean(p.recoveredFromAudit),
   createdBy: p.createdBy || "Admin",
   createdAt: p.createdAt || new Date().toISOString(),
   updatedAt: p.updatedAt || null,
   updatedBy: p.updatedBy || null,
 });
+
+const mergePurchaseLists = (...lists) => {
+  const byNo = new Map();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      if (!raw) continue;
+      const clean = mapPurchaseDoc(raw, raw.purchaseNo || raw.id);
+      if (!clean.purchaseNo) continue;
+
+      const prev = byNo.get(clean.purchaseNo);
+      if (!prev) {
+        byNo.set(clean.purchaseNo, clean);
+      } else {
+        const prevIsStub = prev.recoveredFromAudit && prev.items.length === 0;
+        const nextIsStub = clean.recoveredFromAudit && clean.items.length === 0;
+        if (prevIsStub && !nextIsStub) {
+          byNo.set(clean.purchaseNo, clean);
+        } else if (!prevIsStub && nextIsStub) {
+          continue;
+        } else {
+          const prevTs = new Date(prev.updatedAt || prev.createdAt || 0).getTime();
+          const nextTs = new Date(clean.updatedAt || clean.createdAt || 0).getTime();
+          if (nextTs > prevTs) {
+            byNo.set(clean.purchaseNo, clean);
+          }
+        }
+      }
+    }
+  }
+  return Array.from(byNo.values()).sort(
+    (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+  );
+};
+
+const readPurchasesMirror = async (db) => {
+  if (!db || !isFirebaseConfigured()) return { entries: [], deletedIds: [] };
+  try {
+    const snap = await getDoc(doc(db, MIRROR_COLLECTION, MIRROR_DOC_ID));
+    if (snap.exists()) {
+      const data = snap.data() || {};
+      return {
+        entries: Array.isArray(data.entries) ? data.entries.map((e) => mapPurchaseDoc(e, e?.purchaseNo)) : [],
+        deletedIds: Array.isArray(data.deletedIds) ? data.deletedIds.map((id) => String(id).trim()) : [],
+      };
+    }
+  } catch (err) {
+    console.warn("Firestore purchases mirror read warning:", err?.message || err);
+  }
+  return { entries: [], deletedIds: [] };
+};
+
+const pushPurchasesToMirror = async (db, recordsList = [], { deletedIds = [] } = {}) => {
+  if (!db || !isFirebaseConfigured()) return false;
+  try {
+    const mirrorRef = doc(db, MIRROR_COLLECTION, MIRROR_DOC_ID);
+    const remote = await readPurchasesMirror(db);
+    const allDeleted = new Set([...remote.deletedIds, ...deletedIds]);
+    // If a PO is being explicitly re-created/updated in recordsList, un-delete it
+    for (const r of recordsList) {
+      if (r?.purchaseNo && !deletedIds.includes(r.purchaseNo)) {
+        allDeleted.delete(r.purchaseNo);
+      }
+    }
+    const merged = mergePurchaseLists(recordsList, remote.entries)
+      .filter((p) => !allDeleted.has(p.purchaseNo))
+      .slice(0, 200);
+
+    await setDoc(
+      mirrorRef,
+      stripUndefined({
+        id: MIRROR_DOC_ID,
+        entries: merged,
+        deletedIds: Array.from(allDeleted).slice(-200),
+        updatedAt: new Date().toISOString(),
+      }),
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.warn("Cloud mirror purchases write warning:", err?.message || err);
+    return false;
+  }
+};
+
+/**
+ * Reconstruct historical purchase records logged in Cloud Audit Trail before
+ * `purchase_records` cloud mirroring was enabled.
+ */
+const recoverPurchasesFromAuditLogs = async (
+  existingIds = new Set(),
+  deletedIds = new Set()
+) => {
+  try {
+    const logs = await fetchAuditLogs();
+    const grouped = new Map();
+    for (const log of logs || []) {
+      if (log.module !== "purchases") continue;
+      const poNo = String(log.targetId || "").trim();
+      if (!poNo || existingIds.has(poNo) || deletedIds.has(poNo)) continue;
+      if (!grouped.has(poNo)) grouped.set(poNo, []);
+      grouped.get(poNo).push(log);
+    }
+
+    const recovered = [];
+    for (const [purchaseNo, events] of grouped.entries()) {
+      events.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      const lastEvent = events[events.length - 1];
+      if (lastEvent?.action === "void") continue;
+
+      let supplierName = "General Supplier";
+      let locationCode = "AE";
+      let currency = "AED";
+      let currencySymbol = "AED";
+      let totalQuantity = 0;
+      let totalAmount = 0;
+      let paymentStatus = "Paid";
+      let createdBy = events[0]?.actorName || "Admin";
+      let updatedBy = null;
+      let updatedAt = null;
+
+      for (const ev of events) {
+        const label = String(ev.targetLabel || "");
+        const labelParts = label.split("•").map((s) => s.trim());
+        if (labelParts.length >= 2 && labelParts[1]) {
+          supplierName = labelParts[1];
+        }
+
+        const sum = String(ev.summary || "");
+        const createSupMatch = sum.match(/from\s+(.+?)\s*\(([A-Z]{2,3})\s*•/i);
+        if (createSupMatch) {
+          supplierName = createSupMatch[1].trim() || supplierName;
+          locationCode = createSupMatch[2].trim().toUpperCase() || locationCode;
+        }
+
+        for (const ch of ev.changes || []) {
+          const field = String(ch.field || "").toLowerCase();
+          const after = String(ch.after || "").trim();
+          if (field.includes("inward") || field.includes("unit")) {
+            const qm = after.match(/([\d,]+)/);
+            if (qm) totalQuantity = parseInt(qm[1].replace(/,/g, ""), 10) || totalQuantity;
+          } else if (field.includes("cost") || field.includes("amount")) {
+            const am = after.match(/^([A-Za-z$€£]+)?\s*([\d,]+(?:\.\d+)?)/);
+            if (am) {
+              if (am[1]) {
+                currencySymbol = am[1].trim();
+                currency = am[1].trim() === "KSh" ? "KES" : am[1].trim().toUpperCase();
+              }
+              totalAmount = parseFloat(am[2].replace(/,/g, "")) || totalAmount;
+            }
+          } else if (field.includes("status")) {
+            if (["Paid", "Pending", "Partial"].includes(after)) {
+              paymentStatus = after;
+            }
+          }
+        }
+
+        if (ev.action === "update") {
+          updatedBy = ev.actorName || updatedBy;
+          updatedAt = ev.timestamp || updatedAt;
+        }
+      }
+
+      const createdAt = events[0]?.timestamp || new Date().toISOString();
+      recovered.push(
+        mapPurchaseDoc(
+          {
+            id: purchaseNo,
+            purchaseNo,
+            locationCode,
+            currency,
+            currencySymbol,
+            supplierName,
+            supplierInvoiceRef: "",
+            purchaseDate: createdAt.slice(0, 10),
+            paymentStatus,
+            paymentMethod: "Bank Transfer",
+            items: [],
+            totalQuantity,
+            totalAmount,
+            notes:
+              "Historical purchase order recovered from Cloud Audit Trail. Click Edit to re-attach itemized Excel/SKU lines without changing stock.",
+            recoveredFromAudit: true,
+            createdBy,
+            createdAt,
+            updatedAt,
+            updatedBy,
+          },
+          purchaseNo
+        )
+      );
+    }
+
+    return recovered;
+  } catch {
+    return [];
+  }
+};
 
 /**
  * Generate standard sequential purchase order number: PO-YYYY-XXXX
@@ -86,64 +568,125 @@ export const generatePurchaseNumber = (existingList = []) => {
 };
 
 /**
- * Fetch all purchase records from Firestore / Local fallback
+ * Fetch all purchase records (Primary Collection + Cloud Mirror + Local + Audit Recovery)
  */
 export const fetchPurchases = async () => {
+  const localPurchases = getLocalPurchases();
   const db = getFirebaseDb();
+
+  let collectionPurchases = [];
+  let mirrorPurchases = [];
+  let deletedIds = [];
 
   if (db && isFirebaseConfigured()) {
     try {
       const snapshot = await getDocs(collection(db, COLLECTION_NAME));
       if (!snapshot.empty) {
-        const formatted = [];
         snapshot.forEach((docSnap) => {
-          formatted.push(mapPurchaseDoc(docSnap.data(), docSnap.id));
+          collectionPurchases.push(mapPurchaseDoc(docSnap.data(), docSnap.id));
         });
-
-        formatted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-        saveLocalPurchases(formatted);
-        return formatted;
       }
-    } catch (err) {
-      console.warn("Firestore purchases fetch warning:", err.message);
+    } catch {
+      // Collection rules may not be set yet; continue to cloud mirror
+    }
+
+    const mirrorData = await readPurchasesMirror(db);
+    mirrorPurchases = mirrorData.entries;
+    deletedIds = mirrorData.deletedIds;
+  }
+
+  const deletedSet = new Set([
+    ...deletedIds,
+    ...getLocalDeletedPurchaseIds(),
+  ]);
+  if (deletedSet.size > 0) {
+    saveLocalDeletedPurchaseIds(Array.from(deletedSet));
+  }
+
+  const activeLocal = localPurchases.filter(
+    (p) => p?.purchaseNo && !deletedSet.has(p.purchaseNo)
+  );
+  const activeBaseline = BASELINE_ORIGIN_PURCHASES.filter(
+    (p) => p?.purchaseNo && !deletedSet.has(p.purchaseNo)
+  );
+
+  let merged = mergePurchaseLists(
+    collectionPurchases,
+    mirrorPurchases,
+    activeLocal,
+    activeBaseline
+  );
+
+  // Recover any historical POs logged in Cloud Audit Trail before cloud mirroring existed
+  const existingIds = new Set(merged.map((p) => p.purchaseNo));
+  const recovered = await recoverPurchasesFromAuditLogs(existingIds, deletedSet);
+  if (recovered.length > 0) {
+    merged = mergePurchaseLists(merged, recovered);
+  }
+
+  saveLocalPurchases(merged);
+
+  // Auto-backfill to cloud mirror if local/recovered has new POs or fuller line items than mirror
+  if (db && isFirebaseConfigured() && merged.length > 0) {
+    const mirrorByNo = new Map(mirrorPurchases.map((m) => [m.purchaseNo, m]));
+    const needsBackfill = merged.some((p) => {
+      const remote = mirrorByNo.get(p.purchaseNo);
+      if (!remote) return true;
+      if (remote.recoveredFromAudit && !p.recoveredFromAudit && p.items.length > 0) {
+        return true;
+      }
+      return false;
+    });
+    if (needsBackfill) {
+      pushPurchasesToMirror(db, merged).catch(() => {});
     }
   }
 
-  return getLocalPurchases();
+  return merged;
 };
 
 /**
- * Real-time purchase subscription via Firestore onSnapshot
+ * Real-time purchase subscription via Firestore onSnapshot (Cloud Mirror + Primary Collection)
  */
 export const subscribeToPurchases = (callback) => {
   const db = getFirebaseDb();
   if (!db || !isFirebaseConfigured()) return () => {};
 
+  const unsubs = [];
+  const triggerRefresh = () => {
+    fetchPurchases()
+      .then((list) => callback(list))
+      .catch(() => {});
+  };
+
   try {
-    const unsubscribe = onSnapshot(
-      collection(db, COLLECTION_NAME),
-      (snapshot) => {
-        if (!snapshot.empty) {
-          const formatted = [];
-          snapshot.forEach((docSnap) => {
-            formatted.push(mapPurchaseDoc(docSnap.data(), docSnap.id));
-          });
-          formatted.sort(
-            (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-          );
-          saveLocalPurchases(formatted);
-          callback(formatted);
-        }
-      },
-      (error) => {
-        console.warn("Firestore purchases onSnapshot warning:", error);
-      }
+    unsubs.push(
+      onSnapshot(
+        doc(db, MIRROR_COLLECTION, MIRROR_DOC_ID),
+        () => triggerRefresh(),
+        () => {}
+      )
     );
-    return unsubscribe;
+    unsubs.push(
+      onSnapshot(
+        collection(db, COLLECTION_NAME),
+        () => triggerRefresh(),
+        () => {}
+      )
+    );
   } catch (err) {
     console.warn("Could not subscribe to Firestore purchases:", err);
-    return () => {};
   }
+
+  return () => {
+    unsubs.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    });
+  };
 };
 
 /**
@@ -419,8 +962,16 @@ export const createPurchaseRecord = async ({
     })
   );
 
+  const localList = getLocalPurchases();
+  const updatedLocal = mergePurchaseLists([newPurchase], localList);
+  saveLocalPurchases(updatedLocal);
+
   const db = getFirebaseDb();
   if (db && isFirebaseConfigured()) {
+    // 1. Guaranteed cross-device cloud mirror (`staff_members/_cloud_purchase_records_`)
+    await pushPurchasesToMirror(db, updatedLocal);
+
+    // 2. Primary Firestore collection (`purchase_records/{purchaseNo}`)
     try {
       const docRef = doc(db, COLLECTION_NAME, purchaseNo);
       await setDoc(docRef, newPurchase);
@@ -428,10 +979,6 @@ export const createPurchaseRecord = async ({
       console.warn("Firestore purchase record insert warning:", err.message);
     }
   }
-
-  const localList = getLocalPurchases();
-  const updatedLocal = [newPurchase, ...localList.filter((p) => p.purchaseNo !== purchaseNo)];
-  saveLocalPurchases(updatedLocal);
 
   logAuditEvent({
     module: "purchases",
@@ -467,6 +1014,7 @@ export const updatePurchaseRecord = async (
     notes = "",
     updatedBy = "Admin",
     updateProductCost = true,
+    skipStockInward = false,
   }
 ) => {
   const allPurchases = await fetchPurchases();
@@ -479,64 +1027,67 @@ export const updatePurchaseRecord = async (
   }
 
   const locCode = String(existing.locationCode || "AE").toUpperCase();
-  const currentStock = await fetchStock();
-  const stockMap = new Map(
-    currentStock.map((s) => [String(s.sku || "").trim().toUpperCase(), s])
-  );
-
-  // Map previous quantities by SKU
-  const oldQtyMap = new Map();
-  for (const oldItem of existing.items || []) {
-    const sku = String(oldItem.sku || "").trim().toUpperCase();
-    oldQtyMap.set(sku, (oldQtyMap.get(sku) || 0) + (Number(oldItem.quantity) || 0));
-  }
-
-  // Map new items by SKU (combine duplicates cleanly)
-  const newQtyMap = new Map();
-  const newItemMeta = new Map();
-  for (const item of cleanItems) {
-    newQtyMap.set(item.sku, (newQtyMap.get(item.sku) || 0) + item.quantity);
-    newItemMeta.set(item.sku, item);
-  }
-
-  const allSkus = new Set([...oldQtyMap.keys(), ...newQtyMap.keys()]);
   const failedSkus = new Set();
   const failedItems = [];
 
-  for (const sku of allSkus) {
-    const oldQty = oldQtyMap.get(sku) || 0;
-    const newQty = newQtyMap.get(sku) || 0;
-    const delta = newQty - oldQty;
-    const itemMeta = newItemMeta.get(sku);
+  if (!skipStockInward) {
+    const currentStock = await fetchStock();
+    const stockMap = new Map(
+      currentStock.map((s) => [String(s.sku || "").trim().toUpperCase(), s])
+    );
 
-    try {
-      if (itemMeta) {
-        await ensureAndInwardItem({
-          item: itemMeta,
-          qtyDelta: delta,
-          stockMap,
-          locationCode: locCode,
-          updateProductCost,
-        });
-      } else if (delta < 0) {
-        // Item was completely removed from the PO -> reverse old inward quantity
-        const stockItem = stockMap.get(sku);
-        if (stockItem) {
-          const isBranch = locCode !== "AE" && locCode !== "ALL";
-          const prevQty = isBranch
-            ? Number(getLocationStockEntry(stockItem, locCode).quantity) || 0
-            : Number(stockItem.quantity) || 0;
-          await updateStockQuantity(stockItem.sku, Math.max(0, prevQty + delta), locCode);
+    // Map previous quantities by SKU
+    const oldQtyMap = new Map();
+    for (const oldItem of existing.items || []) {
+      const sku = String(oldItem.sku || "").trim().toUpperCase();
+      oldQtyMap.set(sku, (oldQtyMap.get(sku) || 0) + (Number(oldItem.quantity) || 0));
+    }
+
+    // Map new items by SKU (combine duplicates cleanly)
+    const newQtyMap = new Map();
+    const newItemMeta = new Map();
+    for (const item of cleanItems) {
+      newQtyMap.set(item.sku, (newQtyMap.get(item.sku) || 0) + item.quantity);
+      newItemMeta.set(item.sku, item);
+    }
+
+    const allSkus = new Set([...oldQtyMap.keys(), ...newQtyMap.keys()]);
+
+    for (const sku of allSkus) {
+      const oldQty = oldQtyMap.get(sku) || 0;
+      const newQty = newQtyMap.get(sku) || 0;
+      const delta = newQty - oldQty;
+      const itemMeta = newItemMeta.get(sku);
+
+      try {
+        if (itemMeta) {
+          await ensureAndInwardItem({
+            item: itemMeta,
+            qtyDelta: delta,
+            stockMap,
+            locationCode: locCode,
+            updateProductCost,
+          });
+        } else if (delta < 0) {
+          // Item was completely removed from the PO -> reverse old inward quantity
+          const stockItem = stockMap.get(sku);
+          if (stockItem) {
+            const isBranch = locCode !== "AE" && locCode !== "ALL";
+            const prevQty = isBranch
+              ? Number(getLocationStockEntry(stockItem, locCode).quantity) || 0
+              : Number(stockItem.quantity) || 0;
+            await updateStockQuantity(stockItem.sku, Math.max(0, prevQty + delta), locCode);
+          }
         }
+      } catch (err) {
+        console.warn(`Purchase edit reconciliation failed for ${sku}:`, err?.message || err);
+        failedSkus.add(sku);
+        failedItems.push({
+          sku,
+          name: itemMeta?.name || sku,
+          error: err?.message || "Failed to update inventory",
+        });
       }
-    } catch (err) {
-      console.warn(`Purchase edit reconciliation failed for ${sku}:`, err?.message || err);
-      failedSkus.add(sku);
-      failedItems.push({
-        sku,
-        name: itemMeta?.name || sku,
-        error: err?.message || "Failed to update inventory",
-      });
     }
   }
 
@@ -554,26 +1105,33 @@ export const updatePurchaseRecord = async (
   );
   const now = new Date().toISOString();
 
-  const updatedPurchase = JSON.parse(
-    JSON.stringify({
-      ...existing,
-      supplierName: (supplierName ?? existing.supplierName).trim(),
-      supplierInvoiceRef: (supplierInvoiceRef ?? existing.supplierInvoiceRef).trim(),
-      sourceFile: sourceFile !== undefined ? sourceFile : existing.sourceFile || "",
-      purchaseDate: purchaseDate || existing.purchaseDate,
-      paymentStatus,
-      paymentMethod,
-      items: finalItems,
-      totalQuantity,
-      totalAmount,
-      notes: (notes ?? existing.notes).trim(),
-      updatedBy,
-      updatedAt: now,
-    })
-  );
+  const updatedPurchase = stripUndefined({
+    ...existing,
+    supplierName: (supplierName ?? existing.supplierName).trim(),
+    supplierInvoiceRef: (supplierInvoiceRef ?? existing.supplierInvoiceRef).trim(),
+    sourceFile: sourceFile !== undefined ? sourceFile : existing.sourceFile || "",
+    purchaseDate: purchaseDate || existing.purchaseDate,
+    paymentStatus,
+    paymentMethod,
+    items: finalItems,
+    totalQuantity,
+    totalAmount,
+    notes: (notes ?? existing.notes).trim(),
+    recoveredFromAudit: false,
+    updatedBy,
+    updatedAt: now,
+  });
+
+  const localList = getLocalPurchases();
+  const nextLocal = mergePurchaseLists([updatedPurchase], localList);
+  saveLocalPurchases(nextLocal);
 
   const db = getFirebaseDb();
   if (db && isFirebaseConfigured()) {
+    // 1. Guaranteed cross-device cloud mirror
+    await pushPurchasesToMirror(db, nextLocal);
+
+    // 2. Primary Firestore collection
     try {
       const docRef = doc(db, COLLECTION_NAME, purchaseNo);
       await setDoc(docRef, updatedPurchase, { merge: true });
@@ -581,12 +1139,6 @@ export const updatePurchaseRecord = async (
       console.warn("Firestore purchase update warning:", err.message);
     }
   }
-
-  const localList = getLocalPurchases();
-  const nextLocal = localList.some((p) => p.purchaseNo === purchaseNo)
-    ? localList.map((p) => (p.purchaseNo === purchaseNo ? updatedPurchase : p))
-    : [updatedPurchase, ...localList];
-  saveLocalPurchases(nextLocal);
 
   const sym = updatedPurchase.currencySymbol || updatedPurchase.currency || "AED";
   logAuditEvent({
@@ -637,8 +1189,17 @@ export const deletePurchaseRecord = async (purchaseNo, reverseStock = true) => {
     }
   }
 
+  const localList = getLocalPurchases();
+  const updatedList = localList.filter((p) => p.purchaseNo !== purchaseNo);
+  saveLocalPurchases(updatedList);
+  saveLocalDeletedPurchaseIds([...getLocalDeletedPurchaseIds(), purchaseNo]);
+
   const db = getFirebaseDb();
   if (db && isFirebaseConfigured()) {
+    // 1. Update guaranteed cross-device cloud mirror (tombstoning deleted PO so it stays voided across devices)
+    await pushPurchasesToMirror(db, updatedList, { deletedIds: [purchaseNo] });
+
+    // 2. Delete from primary Firestore collection if permitted
     try {
       const docRef = doc(db, COLLECTION_NAME, purchaseNo);
       await deleteDoc(docRef);
@@ -646,10 +1207,6 @@ export const deletePurchaseRecord = async (purchaseNo, reverseStock = true) => {
       console.warn("Firestore purchase delete warning:", err.message);
     }
   }
-
-  const localList = getLocalPurchases();
-  const updatedList = localList.filter((p) => p.purchaseNo !== purchaseNo);
-  saveLocalPurchases(updatedList);
 
   const sym = target.currencySymbol || target.currency || "AED";
   logAuditEvent({

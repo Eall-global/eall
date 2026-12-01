@@ -295,14 +295,13 @@ const CouponManagement = () => {
               >
                 <div className="space-y-3">
                   {/* Live Storefront Ticket Preview */}
-                  <div className="rounded-2xl bg-[#091A32] p-1.5">
-                    <CouponTicketCard
-                      coupon={c}
-                      copied={copiedCode === c.code}
-                      onCopy={handleCopyPreview}
-                      compact={true}
-                    />
-                  </div>
+                  <CouponTicketCard
+                    coupon={c}
+                    copied={copiedCode === c.code}
+                    onCopy={handleCopyPreview}
+                    compact={true}
+                    surfaceBg="bg-white dark:bg-slate-900"
+                  />
 
                   {/* Scope + Active Toggle Row */}
                   <div className="flex items-center justify-between gap-2">
@@ -575,14 +574,13 @@ const CouponManagement = () => {
             </div>
 
             {/* Live Ticket Preview */}
-            <div className="rounded-2xl bg-[#091A32] p-2">
-              <CouponTicketCard
-                coupon={draftPreviewCoupon}
-                copied={false}
-                onCopy={() => {}}
-                compact={true}
-              />
-            </div>
+            <CouponTicketCard
+              coupon={draftPreviewCoupon}
+              copied={false}
+              onCopy={() => {}}
+              compact={true}
+              surfaceBg="bg-white dark:bg-slate-900"
+            />
 
             <form onSubmit={handleSaveCoupon} className="space-y-4 text-xs">
               {/* Scope Selector (Global Auto FX vs Country-Specific) */}

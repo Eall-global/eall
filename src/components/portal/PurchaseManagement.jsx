@@ -64,6 +64,7 @@ const PurchaseManagement = ({
   // Create / Edit Purchase Modal State
   const [showModal, setShowModal] = useState(false);
   const [editingPurchaseNo, setEditingPurchaseNo] = useState(null);
+  const [editingRecoveredPo, setEditingRecoveredPo] = useState(false);
   const [entryMode, setEntryMode] = useState("catalog"); // "catalog" | "unlisted" | "import"
 
   const [supplierName, setSupplierName] = useState("");
@@ -256,6 +257,7 @@ const PurchaseManagement = ({
   // Reset & Open Modal helpers
   const resetModalForm = () => {
     setEditingPurchaseNo(null);
+    setEditingRecoveredPo(false);
     setSupplierName("");
     setSupplierInvoiceRef("");
     setSourceFileName("");
@@ -297,7 +299,11 @@ const PurchaseManagement = ({
   const handleOpenEditPurchase = (po) => {
     resetModalForm();
     setViewingPurchase(null);
+    const isRecoveredSummary =
+      Boolean(po.recoveredFromAudit) && (!po.items || po.items.length === 0);
     setEditingPurchaseNo(po.purchaseNo);
+    setEditingRecoveredPo(isRecoveredSummary);
+    setInwardToStock(!isRecoveredSummary);
     setSupplierName(po.supplierName || "");
     setSupplierInvoiceRef(po.supplierInvoiceRef || "");
     setSourceFileName(po.sourceFile || "");
@@ -306,7 +312,7 @@ const PurchaseManagement = ({
     );
     setPaymentStatus(po.paymentStatus || "Paid");
     setPaymentMethod(po.paymentMethod || "Bank Transfer");
-    setNotes(po.notes || "");
+    setNotes(isRecoveredSummary ? "" : po.notes || "");
     setLineItems(
       (po.items || []).map((item) => {
         const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
@@ -331,7 +337,7 @@ const PurchaseManagement = ({
         };
       })
     );
-    setEntryMode("catalog");
+    setEntryMode(isRecoveredSummary ? "import" : "catalog");
     setShowModal(true);
   };
 
@@ -634,6 +640,7 @@ const PurchaseManagement = ({
 
     try {
       if (editingPurchaseNo) {
+        const shouldSkipStock = editingRecoveredPo && !inwardToStock;
         const updated = await updatePurchaseRecord(editingPurchaseNo, {
           supplierName,
           supplierInvoiceRef,
@@ -644,13 +651,16 @@ const PurchaseManagement = ({
           items: lineItems,
           notes,
           updatedBy: currentUser?.name || "Admin",
+          skipStockInward: shouldSkipStock,
         });
         const warnText =
           updated?.failedItems?.length > 0
             ? ` (${updated.failedItems.length} SKU skipped: ${updated.failedItems.map((f) => f.sku).join(", ")})`
             : "";
         setSuccessBanner(
-          `Updated ${editingPurchaseNo} and reconciled inventory deltas.${warnText}`
+          shouldSkipStock
+            ? `Updated ${editingPurchaseNo} with itemized voucher lines (stock quantities unchanged).`
+            : `Updated ${editingPurchaseNo} and reconciled inventory deltas.${warnText}`
         );
       } else {
         const created = await createPurchaseRecord({
@@ -870,15 +880,19 @@ const PurchaseManagement = ({
                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors"
                     >
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-mono font-bold text-slate-900 dark:text-white">
                             #{po.purchaseNo}
                           </span>
-                          {po.updatedAt && (
+                          {po.recoveredFromAudit ? (
+                            <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/25 font-bold">
+                              Audit Recovered
+                            </span>
+                          ) : po.updatedAt ? (
                             <span className="text-[9.5px] px-1.5 py-0.2 rounded bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/25 font-bold">
                               Edited
                             </span>
-                          )}
+                          ) : null}
                         </div>
                         <span className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-1 mt-0.5">
                           <FiCalendar className="text-[10px]" />
@@ -908,6 +922,15 @@ const PurchaseManagement = ({
                                 + {itemsCount - 1} more items
                               </span>
                             )}
+                          </div>
+                        ) : po.recoveredFromAudit ? (
+                          <div>
+                            <span className="font-semibold text-slate-700 dark:text-slate-300 block">
+                              Cloud Audit Summary
+                            </span>
+                            <span className="text-[10.5px] text-sky-600 dark:text-sky-400 font-semibold">
+                              Click Edit to re-attach Excel/SKU items
+                            </span>
                           </div>
                         ) : (
                           <span className="text-slate-400 italic">No items</span>
@@ -1962,7 +1985,7 @@ const PurchaseManagement = ({
 
               {/* Modal Actions */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                {!editingPurchaseNo ? (
+                {!editingPurchaseNo || editingRecoveredPo ? (
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -1973,7 +1996,7 @@ const PurchaseManagement = ({
                     <span>
                       Add inward quantities to Stock Manager{" "}
                       <span className="text-[10.5px] font-normal text-slate-400">
-                        (uncheck to log PO voucher only)
+                        (uncheck if stock is already in inventory)
                       </span>
                     </span>
                   </label>
@@ -2073,6 +2096,28 @@ const PurchaseManagement = ({
               <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-2">
                 Procured Line Items
               </h4>
+              {(viewingPurchase.items || []).length === 0 &&
+              viewingPurchase.recoveredFromAudit ? (
+                <div className="p-4 rounded-xl bg-sky-50/80 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 text-xs text-sky-900 dark:text-sky-200 space-y-1.5">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <FiAlertCircle className="text-sky-600 dark:text-sky-400 shrink-0" />
+                    <span>Recovered from Cloud Audit Trail</span>
+                  </p>
+                  <p className="text-[11.5px] text-sky-800/90 dark:text-sky-200/80 leading-relaxed">
+                    This historical purchase order (+
+                    {Number(viewingPurchase.totalQuantity || 0).toLocaleString()}{" "}
+                    units •{" "}
+                    <AedPrice
+                      amount={viewingPurchase.totalAmount}
+                      symbol={viewingPurchase.currencySymbol || undefined}
+                    />
+                    ) was logged before cross-device purchase cloud mirroring was
+                    enabled. Click <strong>Edit Purchase</strong> below to
+                    re-attach the Excel / SKU line items without modifying current
+                    stock quantities.
+                  </p>
+                </div>
+              ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden text-xs max-h-60 overflow-y-auto">
                 {(viewingPurchase.items || []).map((item) => (
                   <div
@@ -2138,6 +2183,7 @@ const PurchaseManagement = ({
                   </div>
                 ))}
               </div>
+              )}
             </div>
 
             <div className="p-4 bg-slate-50 dark:bg-slate-800/70 rounded-2xl flex items-center justify-between font-mono">

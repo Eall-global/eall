@@ -32,53 +32,62 @@ const MerchandisingShelf = () => {
   const activeCoupons = useLocalizedCoupons();
   const [activeTab, setActiveTab] = useState("featured");
 
-  const visibleProducts = useMemo(() => {
-    const prioritizeVisual = (arr) =>
+  const { visibleProducts, totalTabCount } = useMemo(() => {
+    const maxShelfItems = isStrictLocalCountry ? 24 : 18;
+
+    const prioritizeVisual = (arr, preferNew = false) =>
       [...arr].sort((a, b) => {
+        const aInStock =
+          a.hasLocalStock || Number(a.localQuantity || 0) > 0 ? 1 : 0;
+        const bInStock =
+          b.hasLocalStock || Number(b.localQuantity || 0) > 0 ? 1 : 0;
+        if (bInStock !== aInStock) return bInStock - aInStock;
+
         const aFeat = a.isFeatured ? 1 : 0;
         const bFeat = b.isFeatured ? 1 : 0;
-        if (bFeat !== aFeat) return bFeat - aFeat;
         const aNew = a.isNewArrival ? 1 : 0;
         const bNew = b.isNewArrival ? 1 : 0;
-        return bNew - aNew;
+
+        if (preferNew) {
+          if (bNew !== aNew) return bNew - aNew;
+          if (bFeat !== aFeat) return bFeat - aFeat;
+        } else {
+          if (bFeat !== aFeat) return bFeat - aFeat;
+          if (bNew !== aNew) return bNew - aNew;
+        }
+
+        return (Number(b.localQuantity) || 0) - (Number(a.localQuantity) || 0);
       });
 
+    let matched = liveProducts;
+    let preferNew = false;
+
     if (activeTab === "new") {
-      const fresh = liveProducts.filter((p) => p?.isNewArrival);
-      return (fresh.length >= 6 ? fresh : liveProducts).slice(0, 12);
-    }
-    if (activeTab === "apple") {
-      return prioritizeVisual(
-        liveProducts.filter((p) => (p.brand || "").toLowerCase() === "apple")
-      ).slice(0, 12);
-    }
-    if (activeTab === "samsung") {
-      return prioritizeVisual(
-        liveProducts.filter((p) => (p.brand || "").toLowerCase() === "samsung")
-      ).slice(0, 12);
-    }
-    if (activeTab === "hmd-nokia") {
-      return prioritizeVisual(
-        liveProducts.filter((p) =>
-          ["hmd", "nokia"].includes((p.brand || "").toLowerCase())
-        )
-      ).slice(0, 12);
-    }
-    if (activeTab === "audio-tablets") {
-      return prioritizeVisual(
-        liveProducts.filter((p) =>
-          ["audio", "tablets", "wearables"].includes(
-            slugify(p.subCategory || "")
-          )
-        )
-      ).slice(0, 12);
+      preferNew = true;
+    } else if (activeTab === "apple") {
+      matched = liveProducts.filter(
+        (p) => (p.brand || "").toLowerCase() === "apple"
+      );
+    } else if (activeTab === "samsung") {
+      matched = liveProducts.filter(
+        (p) => (p.brand || "").toLowerCase() === "samsung"
+      );
+    } else if (activeTab === "hmd-nokia") {
+      matched = liveProducts.filter((p) =>
+        ["hmd", "nokia"].includes((p.brand || "").toLowerCase())
+      );
+    } else if (activeTab === "audio-tablets") {
+      matched = liveProducts.filter((p) =>
+        ["audio", "tablets", "wearables"].includes(slugify(p.subCategory || ""))
+      );
     }
 
-    const featured = prioritizeVisual(liveProducts.filter((p) => p?.isFeatured));
-    return (
-      featured.length >= 6 ? featured : prioritizeVisual(liveProducts)
-    ).slice(0, 12);
-  }, [activeTab, liveProducts]);
+    const sorted = prioritizeVisual(matched, preferNew);
+    return {
+      visibleProducts: sorted.slice(0, maxShelfItems),
+      totalTabCount: sorted.length,
+    };
+  }, [activeTab, liveProducts, isStrictLocalCountry]);
 
   const currentTabMeta = TABS.find((t) => t.id === activeTab) || TABS[0];
 
@@ -160,13 +169,22 @@ const MerchandisingShelf = () => {
                     />
                   )}
 
-                  {/* Laptop lg (4/row): Twin strip after Row 2 (idx 7) */}
+                  {/* Laptop lg (4/row): Twin strip after Row 2 (idx 7) & Row 4 (idx 15) */}
                   {hasCoupons && idx === 7 && (
                     <CouponTicketStrip
                       coupons={activeCoupons.slice(0, 2)}
                       className="hidden lg:block xl:hidden my-1.5"
                     />
                   )}
+                  {hasCoupons &&
+                    idx === 15 &&
+                    activeCoupons.length > 2 &&
+                    visibleProducts.length > 16 && (
+                      <CouponTicketStrip
+                        coupons={activeCoupons.slice(2, 4)}
+                        className="hidden lg:block xl:hidden my-1.5"
+                      />
+                    )}
 
                   {/* Desktop xl+ (6/row): Twin strip after Row 2 (idx 11) */}
                   {hasCoupons && idx === 11 && (
@@ -267,7 +285,12 @@ const MerchandisingShelf = () => {
             to={countryPath(currentTabMeta.viewAllLink)}
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-white hover:bg-slate-900 text-slate-900 hover:text-white border border-slate-300 hover:border-slate-900 text-xs sm:text-sm font-bold shadow-2xs transition"
           >
-            <span>View All {currentTabMeta.label}</span>
+            <span>
+              View All {currentTabMeta.label}
+              {totalTabCount > visibleProducts.length
+                ? ` (${totalTabCount})`
+                : ""}
+            </span>
             <FiArrowRight />
           </Link>
         </div>

@@ -255,6 +255,9 @@ const AllProductsPage = () => {
         break;
       case "latest":
         result.sort((a, b) => {
+          const aStock = a.hasLocalStock || Number(a.localQuantity || 0) > 0 ? 1 : 0;
+          const bStock = b.hasLocalStock || Number(b.localQuantity || 0) > 0 ? 1 : 0;
+          if (bStock !== aStock) return bStock - aStock;
           const aNew = a.isNewArrival ? 1 : 0;
           const bNew = b.isNewArrival ? 1 : 0;
           if (bNew !== aNew) return bNew - aNew;
@@ -262,8 +265,11 @@ const AllProductsPage = () => {
         });
         break;
       default:
-        // Featured & Curated priority
+        // In-stock first, then Featured & Curated priority
         result.sort((a, b) => {
+          const aStock = a.hasLocalStock || Number(a.localQuantity || 0) > 0 ? 1 : 0;
+          const bStock = b.hasLocalStock || Number(b.localQuantity || 0) > 0 ? 1 : 0;
+          if (bStock !== aStock) return bStock - aStock;
           const aFeat = a.isFeatured ? 1 : 0;
           const bFeat = b.isFeatured ? 1 : 0;
           if (bFeat !== aFeat) return bFeat - aFeat;

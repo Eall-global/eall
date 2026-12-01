@@ -260,7 +260,7 @@ export const CatalogProvider = ({ children }) => {
       const map = new Map();
       (stockData || []).forEach((item) => {
         if (item.sku) {
-          map.set(item.sku.toUpperCase(), item);
+          map.set(item.sku.trim().toUpperCase(), item);
         }
       });
       setLiveStockMap(map);
@@ -280,7 +280,7 @@ export const CatalogProvider = ({ children }) => {
         const map = new Map();
         (stockData || []).forEach((item) => {
           if (item.sku) {
-            map.set(item.sku.toUpperCase(), item);
+            map.set(item.sku.trim().toUpperCase(), item);
           }
         });
         setLiveStockMap(map);
@@ -297,7 +297,7 @@ export const CatalogProvider = ({ children }) => {
       const map = new Map();
       (stockData || []).forEach((item) => {
         if (item.sku) {
-          map.set(item.sku.toUpperCase(), item);
+          map.set(item.sku.trim().toUpperCase(), item);
         }
       });
       setLiveStockMap(map);
@@ -324,8 +324,15 @@ export const CatalogProvider = ({ children }) => {
     const catalogDescriptors = (staticCatalog || []).map((prod, idx) => {
       const cleanSku = (
         prod.sku || `EALL-${(prod.brand || "GEN").toUpperCase()}-${prod.id}`
-      ).toUpperCase();
+      )
+        .trim()
+        .toUpperCase();
       const prodSlug = (prod.slug || "").toLowerCase();
+      const variantSkus = new Set(
+        (prod.variants || [])
+          .map((v) => normalizeMatchKey(v?.sku))
+          .filter(Boolean)
+      );
       return {
         idx,
         prod,
@@ -333,6 +340,7 @@ export const CatalogProvider = ({ children }) => {
         normSku: normalizeMatchKey(cleanSku),
         prodSlug,
         normSlug: normalizeMatchKey(prodSlug),
+        variantSkus,
       };
     });
 
@@ -340,7 +348,7 @@ export const CatalogProvider = ({ children }) => {
     const claimedStockSkus = new Set();
 
     liveStockMap.forEach((item) => {
-      const itemSku = (item.sku || "").toUpperCase();
+      const itemSku = (item.sku || "").trim().toUpperCase();
       if (!itemSku) return;
       const itemNormSku = normalizeMatchKey(itemSku);
       const itemParentNorm = normalizeMatchKey(item.parentSku || "");
@@ -354,6 +362,8 @@ export const CatalogProvider = ({ children }) => {
 
         if (itemNormSku === desc.normSku) {
           score = 1000 + desc.normSku.length;
+        } else if (desc.variantSkus.has(itemNormSku)) {
+          score = 980 + itemNormSku.length;
         } else if (itemParentNorm && itemParentNorm === desc.normSku) {
           score = 900 + desc.normSku.length;
         } else if (itemSlug && desc.prodSlug && itemSlug === desc.prodSlug) {
@@ -417,7 +427,7 @@ export const CatalogProvider = ({ children }) => {
       const matchingItems = matchesByIndex.get(idx) || [];
       const directItem =
         liveStockMap.get(cleanSku) ||
-        matchingItems.find((i) => i.sku.toUpperCase() === cleanSku);
+        matchingItems.find((i) => (i.sku || "").trim().toUpperCase() === cleanSku);
 
       // Supply Hub totals (Dubai AE + China CN + Hong Kong HK)
       const supplyHubStock = getSupplyHubBreakdown(
@@ -645,7 +655,7 @@ export const CatalogProvider = ({ children }) => {
           isStrictLocalCountry
         );
 
-        liveVariants[item.sku.toUpperCase()] = {
+        liveVariants[(item.sku || "").trim().toUpperCase()] = {
           ...item,
           price: variantLocalPrice,
           priceAed: variantAed,
@@ -661,7 +671,7 @@ export const CatalogProvider = ({ children }) => {
       });
 
       const activeStockSku = bestInStockVariant
-        ? bestInStockVariant.sku.toUpperCase()
+        ? (bestInStockVariant.sku || "").trim().toUpperCase()
         : cleanSku;
 
       const startingFromPrice = hasStorageTiers;
@@ -709,7 +719,7 @@ export const CatalogProvider = ({ children }) => {
     // 2. Surface any custom/unlisted Firestore SKUs that did not match staticCatalog and have stock
     const customStockProducts = [];
     liveStockMap.forEach((item) => {
-      const itemSku = (item.sku || "").toUpperCase();
+      const itemSku = (item.sku || "").trim().toUpperCase();
       if (!itemSku || claimedStockSkus.has(itemSku)) return;
 
       const locInfo = getItemLocationStock(item, countryCode);
@@ -829,8 +839,14 @@ export const CatalogProvider = ({ children }) => {
   const getProductBySku = useCallback(
     (sku) => {
       if (!sku) return null;
+      const upper = sku.trim().toUpperCase();
       return (
-        allCatalogProducts.find((p) => p.sku?.toUpperCase() === sku.toUpperCase()) || null
+        allCatalogProducts.find(
+          (p) =>
+            p.sku?.toUpperCase() === upper ||
+            p.activeStockSku?.toUpperCase() === upper ||
+            Boolean(p.liveVariants?.[upper])
+        ) || null
       );
     },
     [allCatalogProducts]
