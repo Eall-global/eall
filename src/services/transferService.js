@@ -27,6 +27,7 @@ import { logAuditEvent, fetchAuditLogs } from "./auditService";
 import {
   DEFAULT_LOCATIONS,
   convertAedToLocalPrice,
+  convertUsdToLocalCost,
 } from "../config/locationsConfig";
 
 const STORAGE_KEY = "eall_stock_transfers";
@@ -660,8 +661,7 @@ export const receiveTransferShipment = async (
   });
 
   const totalReceivedUnits = preparedItems.reduce((s, i) => s + i.receivedQty, 0);
-  const freightAed = (Number(target.freightCostUsd) || 0) * 3.6725;
-  const freightLocal = convertAedToLocalPrice(freightAed, destCfg, 0);
+  const freightLocal = convertUsdToLocalCost(Number(target.freightCostUsd) || 0, destCfg);
   const totalSharedOverheadLocal =
     freightLocal + (Number(customsDutyLocal) || 0) + (Number(localLogisticsLocal) || 0);
   const overheadPerUnitLocal =
@@ -791,8 +791,7 @@ export const updateReceivedTransferCharges = async (
       0
     );
 
-  const freightAed = nextFreightUsd * 3.6725;
-  const freightLocal = convertAedToLocalPrice(freightAed, destCfg, 0);
+  const freightLocal = convertUsdToLocalCost(nextFreightUsd, destCfg);
   const totalSharedOverheadLocal = freightLocal + nextCustoms + nextLogistics;
   const overheadPerUnitLocal =
     totalUnits > 0 ? totalSharedOverheadLocal / totalUnits : 0;

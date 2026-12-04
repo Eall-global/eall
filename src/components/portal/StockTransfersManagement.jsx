@@ -17,8 +17,10 @@ import {
   FiEdit2,
   FiChevronLeft,
   FiChevronRight,
+  FiDollarSign,
 } from "react-icons/fi";
 import PortalKpiGrid from "./PortalKpiGrid";
+import FxRatesModal from "./FxRatesModal";
 import CountryFlag from "../common/CountryFlag";
 import { useCountry } from "../../context/CountryContext";
 import {
@@ -34,7 +36,7 @@ import {
   updateReceivedTransferCharges,
   cancelTransferRequest,
 } from "../../services/transferService";
-import { convertAedToLocalPrice } from "../../config/locationsConfig";
+import { convertAedToLocalPrice, convertUsdToLocalCost } from "../../config/locationsConfig";
 
 const STATUS_BADGES = {
   "Pending Approval":
@@ -49,6 +51,16 @@ const STATUS_BADGES = {
     "bg-rose-50 dark:bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-500/30",
   Cancelled:
     "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700",
+};
+
+/** Freight in destination currency = USD freight x live/manual FX (pure FX, no retail uplift). */
+const resolveFreightLocal = (trf, destLoc) => {
+  const usd = Number(trf?.freightCostUsd) || 0;
+  if (usd > 0) {
+    const fx = Number(trf?.fxRateUsed) || Number(destLoc?.fxRateFromAed) || 1;
+    return convertUsdToLocalCost(usd, { ...destLoc, fxRateFromAed: fx });
+  }
+  return Number(trf?.freightCostLocal) || 0;
 };
 
 const StockTransfersManagement = ({
@@ -66,6 +78,7 @@ const StockTransfersManagement = ({
   const { allLocations, supplyHubs, getLocationByCode } = useCountry();
 
   const [search, setSearch] = useState("");
+  const [showFxModal, setShowFxModal] = useState(false);
   const [statusFilter, setStatusFilter] = useState("All");
   const [actionError, setActionError] = useState("");
   const [actionSuccess, setActionSuccess] = useState("");
@@ -188,8 +201,7 @@ const StockTransfersManagement = ({
     const totalUnits =
       Number(trf.totalReceivedUnits || trf.totalDispatchedUnits || trf.totalRequestedUnits) || 1;
     const freightLocal =
-      Number(trf.freightCostLocal) ||
-      convertAedToLocalPrice((Number(trf.freightCostUsd) || 0) * 3.6725, destLoc, 0);
+      resolveFreightLocal(trf, destLoc);
     const totalOverhead =
       freightLocal + (Number(trf.customsDutyLocal) || 0) + (Number(trf.localLogisticsLocal) || 0);
     const overheadPerUnit = totalUnits > 0 ? totalOverhead / totalUnits : 0;
@@ -635,6 +647,15 @@ const StockTransfersManagement = ({
           </div>
         </div>
 
+        <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setShowFxModal(true)}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-extrabold hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
+        >
+          <FiDollarSign className="text-sm" />
+          <span>FX Rates</span>
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -646,7 +667,10 @@ const StockTransfersManagement = ({
           <FiPlus className="text-sm" />
           <span>New Transfer Request</span>
         </button>
+        </div>
       </div>
+
+      {showFxModal && <FxRatesModal onClose={() => setShowFxModal(false)} />}
 
       {/* Transfers List */}
       {scopedTransfers.length === 0 ? (
@@ -711,12 +735,7 @@ const StockTransfersManagement = ({
                         : Number(trf.totalRequestedUnits || 0);
 
                     const freightLocal =
-                      Number(trf.freightCostLocal) ||
-                      convertAedToLocalPrice(
-                        (Number(trf.freightCostUsd) || 0) * 3.6725,
-                        destLoc,
-                        0
-                      );
+                      resolveFreightLocal(trf, destLoc);
                     const totalAddedLocal =
                       freightLocal +
                       (Number(trf.customsDutyLocal) || 0) +
@@ -1326,8 +1345,10 @@ const StockTransfersManagement = ({
           (s, l) => s + Number(l.receivedQty || 0),
           0
         );
-        const freightAed = (Number(receivingTransfer.freightCostUsd) || 0) * 3.6725;
-        const freightLocal = convertAedToLocalPrice(freightAed, destCfg, 0);
+        const freightLocal = convertUsdToLocalCost(
+          Number(receivingTransfer.freightCostUsd) || 0,
+          destCfg
+        );
         const sharedOverheadPerUnit =
           totalRecvUnits > 0
             ? (freightLocal +
@@ -1539,8 +1560,7 @@ const StockTransfersManagement = ({
             Number(viewingTransfer.fxRateUsed || destLoc.fxRateFromAed) || 1;
           const freightUsd = Number(viewingTransfer.freightCostUsd || 0);
           const freightLocal =
-            Number(viewingTransfer.freightCostLocal) ||
-            convertAedToLocalPrice(freightUsd * 3.6725, destLoc, 0);
+            resolveFreightLocal(viewingTransfer, destLoc);
           const customsLocal = Number(viewingTransfer.customsDutyLocal || 0);
           const clearanceLocal = Number(viewingTransfer.localLogisticsLocal || 0);
           const totalAddedLocal = freightLocal + customsLocal + clearanceLocal;
@@ -1675,7 +1695,7 @@ const StockTransfersManagement = ({
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                           FX Rate Applied:{" "}
                           <strong className="font-mono text-slate-800 dark:text-slate-200">
-                            1 {srcLoc.currency || "AED"} = {fxRate} {destLoc.currency}
+                            1 {srcLoc.currency || "AED"} = {fxRate} {destLoc.currency} (1 USD ≈ {(fxRate * 3.6725).toFixed(2)} {destLoc.currency})
                           </strong>{" "}
                           · Shared across{" "}
                           <strong className="font-mono text-slate-800 dark:text-slate-200">
@@ -1760,8 +1780,8 @@ const StockTransfersManagement = ({
                       </form>
                     )}
 
-                    {/* 4-Card Landed Charges Breakdown */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono">
+                    {/* 3-Card Landed Charges Breakdown */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 font-mono">
                       <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                         <span className="text-[10px] font-sans font-bold uppercase text-slate-400 block">
                           1. Hub Goods Cost
@@ -1774,34 +1794,21 @@ const StockTransfersManagement = ({
                         </span>
                       </div>
 
-                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 col-span-1">
                         <span className="text-[10px] font-sans font-bold uppercase text-slate-400 block">
-                          2. Freight Charge
-                        </span>
-                        <span className="text-sm font-black text-slate-900 dark:text-white block mt-1">
-                          USD {freightUsd.toLocaleString()}
-                        </span>
-                        <span className="text-[10.5px] text-amber-700 dark:text-amber-400 font-bold block mt-0.5">
-                          +{sym} {Math.round(freightLocal).toLocaleString()}
-                        </span>
-                      </div>
-
-                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
-                        <span className="text-[10px] font-sans font-bold uppercase text-slate-400 block">
-                          3. Duty &amp; Clearance
+                          2. Total Shipping Charge
                         </span>
                         <span className="text-sm font-black text-amber-700 dark:text-amber-400 block mt-1">
-                          +{sym} {Math.round(customsLocal + clearanceLocal).toLocaleString()}
+                          +{sym} {Math.round(totalAddedLocal).toLocaleString()}
                         </span>
-                        <span className="text-[10px] font-sans text-slate-500 block mt-0.5 truncate">
-                          Duty {Math.round(customsLocal).toLocaleString()} · Log{" "}
-                          {Math.round(clearanceLocal).toLocaleString()}
+                        <span className="text-[10px] font-sans text-slate-500 block mt-0.5">
+                          Freight USD {freightUsd.toLocaleString()} ({sym} {Math.round(freightLocal).toLocaleString()}) + Duty {Math.round(customsLocal).toLocaleString()} + Clearance {Math.round(clearanceLocal).toLocaleString()}
                         </span>
                       </div>
 
                       <div className="p-3 rounded-xl bg-sky-50/90 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25">
                         <span className="text-[10px] font-sans font-extrabold uppercase text-sky-800 dark:text-sky-300 block">
-                          4. Added / Unit
+                          3. Shipping Cost / Piece
                         </span>
                         <span className="text-sm font-black text-sky-900 dark:text-white block mt-1">
                           +{sym}{" "}
@@ -1811,7 +1818,7 @@ const StockTransfersManagement = ({
                           / pc
                         </span>
                         <span className="text-[10px] font-sans text-sky-700 dark:text-sky-300 block mt-0.5">
-                          Total Extra: {sym} {Math.round(totalAddedLocal).toLocaleString()}
+                          {sym} {Math.round(totalAddedLocal).toLocaleString()} ÷ {activeUnits.toLocaleString()} pcs
                         </span>
                       </div>
                     </div>

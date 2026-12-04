@@ -355,6 +355,9 @@ export const normalizeLocationConfig = (raw = {}) => {
     locale: raw.locale || "en-AE",
     decimals: Number.isFinite(Number(raw.decimals)) ? Number(raw.decimals) : 2,
     fxRateFromAed: Math.max(0.0001, Number(raw.fxRateFromAed) || 1),
+    fxSource: raw.fxSource === "live" ? "live" : raw.fxSource === "manual" ? "manual" : "default",
+    fxUpdatedAt: raw.fxUpdatedAt || "",
+    fxUpdatedBy: raw.fxUpdatedBy || "",
     defaultUpliftPercent: Number(raw.defaultUpliftPercent) || 0,
     priceRoundingStep: Math.max(1, Number(raw.priceRoundingStep) || 1),
     vatRate: Math.max(0, Number(raw.vatRate ?? 5)),
@@ -412,6 +415,27 @@ export const convertAedToLocalPrice = (
     ? Math.round(rawLocal)
     : Math.round(rawLocal * 100) / 100;
 };
+
+/** AED is pegged to USD at 3.6725 */
+export const AED_PER_USD = 3.6725;
+
+/**
+ * Pure FX conversion for COSTS (freight, duty, hub cost): AED -> destination currency
+ * using the configured FX rate only. NEVER applies retail uplift or price rounding steps.
+ */
+export const convertAedToLocalCost = (aedAmount, locationConfig) => {
+  const aed = Number(aedAmount) || 0;
+  if (aed <= 0) return 0;
+  if (!locationConfig || locationConfig.code === "AE") {
+    return Math.round(aed * 100) / 100;
+  }
+  const fx = Number(locationConfig.fxRateFromAed) || 1;
+  return Math.round(aed * fx * 100) / 100;
+};
+
+/** Pure FX conversion for COSTS: USD -> destination currency (no uplift). */
+export const convertUsdToLocalCost = (usdAmount, locationConfig) =>
+  convertAedToLocalCost((Number(usdAmount) || 0) * AED_PER_USD, locationConfig);
 
 /**
  * Formats a numeric amount in the active country's currency
@@ -555,9 +579,14 @@ export const saveLocationConfig = async (locationData) => {
   const normalized = normalizeLocationConfig(locationData);
   const db = getFirebaseDb();
   if (db && isFirebaseConfigured()) {
-    await setDoc(doc(db, COLLECTION_NAME, normalized.code), normalized, {
-      merge: true,
-    });
+    try {
+      await setDoc(doc(db, COLLECTION_NAME, normalized.code), normalized, {
+        merge: true,
+      });
+    } catch (e) {
+      // Cloud rules may restrict `locations`; keep the change in the local cache.
+      console.warn("Could not save location to Firestore, using local cache:", e);
+    }
   }
 
   const current = await fetchLocationsConfig();
