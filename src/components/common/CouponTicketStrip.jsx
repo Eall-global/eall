@@ -64,14 +64,14 @@ export const CouponTicketCard = ({
       type="button"
       onClick={() => onCopy(coupon.code)}
       aria-label={`Copy coupon code ${coupon.code}: ${coupon.headline}, ${coupon.subtitle}`}
-      className="group relative w-full text-left flex items-stretch overflow-hidden rounded-2xl border border-sky-200/90 dark:border-sky-500/30 shadow-[0_2px_10px_-2px_rgba(3,105,161,0.14)] hover:shadow-[0_6px_18px_-4px_rgba(3,105,161,0.22)] hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer select-none transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.995]"
+      className="group relative w-full text-left flex items-stretch overflow-hidden rounded-xl sm:rounded-2xl border border-sky-200/90 dark:border-sky-500/30 shadow-[0_1px_6px_-1px_rgba(3,105,161,0.12)] sm:shadow-[0_2px_10px_-2px_rgba(3,105,161,0.14)] hover:shadow-[0_6px_18px_-4px_rgba(3,105,161,0.22)] hover:border-sky-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer select-none transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.995]"
     >
-      {/* LEFT: E-ALL ROYAL SKY PROMOTIONAL OFFER BODY */}
+      {/* LEFT: E-ALL ROYAL SKY PROMOTIONAL OFFER BODY (Sleek ~54px ribbon on mobile | Full ticket on sm+) */}
       <div
         className={`relative flex-1 min-w-0 flex flex-col justify-center ${
           compact
-            ? "px-4 py-3 sm:px-5 sm:py-3.5"
-            : "px-4 py-3.5 sm:px-6 sm:py-4"
+            ? "px-3 py-2 sm:px-5 sm:py-3.5"
+            : "px-3 py-2 sm:px-6 sm:py-4"
         } ${
           isHighlight
             ? "bg-gradient-to-r from-[#0369A1] via-[#0284C7] to-[#0EA5E9]"
@@ -89,9 +89,10 @@ export const CouponTicketCard = ({
         />
 
         <div className="relative z-10 min-w-0">
+          {/* Desktop/Tablet (sm+): Stacked badge above headline */}
           {coupon.badgeLabel && (
             <span
-              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9px] sm:text-[9.5px] font-black uppercase tracking-wider mb-1.5 shadow-2xs ${
+              className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase tracking-wider mb-1.5 shadow-2xs ${
                 coupon.badgeLabel === "BEST VALUE"
                   ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white"
                   : coupon.badgeLabel === "1ST ORDER"
@@ -103,17 +104,34 @@ export const CouponTicketCard = ({
             </span>
           )}
 
-          <p
-            className={`font-black tracking-tight leading-none text-white truncate ${
-              compact
-                ? "text-[15px] sm:text-lg"
-                : "text-[16px] sm:text-xl lg:text-[21px]"
-            }`}
-          >
-            {coupon.headline}
-          </p>
+          {/* Mobile (< sm): Inline micro-badge + crisp headline on 1 compact line */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            {coupon.badgeLabel && (
+              <span
+                className={`sm:hidden inline-flex items-center px-1.5 py-0.5 rounded-md text-[8px] font-black uppercase tracking-wider leading-none shrink-0 ${
+                  coupon.badgeLabel === "BEST VALUE"
+                    ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white"
+                    : coupon.badgeLabel === "1ST ORDER"
+                    ? "bg-orange-500 text-white"
+                    : "bg-white/20 text-white border border-white/30"
+                }`}
+              >
+                {coupon.badgeLabel}
+              </span>
+            )}
 
-          <p className="text-[11px] sm:text-xs text-sky-50/90 font-medium mt-1 truncate">
+            <p
+              className={`font-black tracking-tight leading-none text-white truncate ${
+                compact
+                  ? "text-[13px] sm:text-lg"
+                  : "text-[13.5px] sm:text-xl lg:text-[21px]"
+              }`}
+            >
+              {coupon.headline}
+            </p>
+          </div>
+
+          <p className="text-[10px] sm:text-xs text-sky-50/90 font-medium mt-0.5 sm:mt-1 leading-tight truncate">
             {coupon.subtitle}
           </p>
         </div>
@@ -125,32 +143,32 @@ export const CouponTicketCard = ({
         className="relative w-0 shrink-0 z-20 flex flex-col justify-between"
       >
         <span
-          className={`absolute -top-2.5 -left-2 w-4 h-4 rounded-full border border-sky-200/90 dark:border-sky-500/30 ${surfaceBg}`}
+          className={`absolute -top-1.5 -left-1.5 w-3 h-3 sm:-top-2.5 sm:-left-2 sm:w-4 sm:h-4 rounded-full border border-sky-200/90 dark:border-sky-500/30 ${surfaceBg}`}
         />
-        <span className="absolute inset-y-2.5 -left-[0.5px] border-l-[1.5px] border-dashed border-sky-300/90" />
+        <span className="absolute inset-y-2 sm:inset-y-2.5 -left-[0.5px] border-l-[1.5px] border-dashed border-sky-300/90" />
         <span
-          className={`absolute -bottom-2.5 -left-2 w-4 h-4 rounded-full border border-sky-200/90 dark:border-sky-500/30 ${surfaceBg}`}
+          className={`absolute -bottom-1.5 -left-1.5 w-3 h-3 sm:-bottom-2.5 sm:-left-2 sm:w-4 sm:h-4 rounded-full border border-sky-200/90 dark:border-sky-500/30 ${surfaceBg}`}
         />
       </div>
 
       {/* RIGHT: CRISP WHITE / ICE-SKY CODE STUB */}
       <div
-        className={`relative shrink-0 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2.5 ${
+        className={`relative shrink-0 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2.5 ${
           compact
-            ? "w-[116px] sm:w-auto sm:min-w-[168px] px-3 sm:px-4 py-2.5"
-            : "w-[122px] sm:w-auto sm:min-w-[190px] px-3.5 sm:px-5 py-3"
+            ? "w-[98px] sm:w-auto sm:min-w-[168px] px-2 sm:px-4 py-1.5 sm:py-2.5"
+            : "w-[102px] sm:w-auto sm:min-w-[190px] px-2.5 sm:px-5 py-1.5 sm:py-3"
         } transition-colors ${
           copied
             ? "bg-emerald-50"
             : "bg-[#F7FBFF] group-hover:bg-white"
         }`}
       >
-        <span className="text-[8.5px] sm:text-[10px] font-extrabold uppercase tracking-widest text-slate-500 whitespace-nowrap">
+        <span className="text-[7.5px] sm:text-[10px] font-extrabold uppercase tracking-wider sm:tracking-widest text-slate-500 whitespace-nowrap leading-none">
           {copied ? "COPIED" : "USE CODE:"}
         </span>
 
         <span
-          className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg border-[1.5px] border-dashed font-mono font-black text-[11.5px] sm:text-sm tracking-wide transition-colors whitespace-nowrap ${
+          className={`inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-0.5 sm:py-1.5 rounded-md sm:rounded-lg border sm:border-[1.5px] border-dashed font-mono font-black text-[10.5px] sm:text-sm tracking-wide transition-colors whitespace-nowrap ${
             copied
               ? "bg-emerald-600 border-emerald-600 text-white"
               : "bg-white border-sky-600/45 text-[#0B2240] group-hover:border-orange-500 group-hover:text-sky-900"

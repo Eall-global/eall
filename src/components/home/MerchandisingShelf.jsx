@@ -94,8 +94,8 @@ const MerchandisingShelf = () => {
   return (
     <section className="py-8 sm:py-12 bg-white text-left">
       <div className="w-full px-3 sm:px-6 lg:px-8 space-y-4 sm:space-y-5">
-        {/* Header + Interactive Retail Department Tabs */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 sm:gap-4">
+        {/* Header + Interactive Retail Department Tabs (Heading scrolls; Tabs stick on mobile) */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-2.5 sm:gap-4">
           <div>
             <span className="text-[10.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-sky-700">
               Curated Electronics Collection
@@ -105,7 +105,7 @@ const MerchandisingShelf = () => {
             </h2>
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <div className="hidden md:flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             {TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -113,7 +113,7 @@ const MerchandisingShelf = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full sm:rounded-xl text-[11px] sm:text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
                     isActive
                       ? "bg-slate-900 text-white shadow-xs"
                       : "bg-slate-50 text-slate-600 hover:text-slate-900 border border-slate-200/90 hover:border-slate-300"
@@ -124,6 +124,27 @@ const MerchandisingShelf = () => {
               );
             })}
           </div>
+        </div>
+
+        {/* Sticky Mobile Department Tabs Rail (Stays visible while scrolling the shelf) */}
+        <div className="md:hidden sticky top-[var(--eall-header-h,53px)] z-20 -mx-3 px-3 py-2 bg-white/95 backdrop-blur-md border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar transition-[top] duration-200">
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap transition shrink-0 cursor-pointer ${
+                  isActive
+                    ? "bg-slate-900 text-white shadow-2xs"
+                    : "bg-slate-100/90 text-slate-700 active:bg-slate-200"
+                }`}
+              >
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* 2-Col Mobile / 3-Col sm / 4-Col lg / 6-Col xl+ Grid — Coupons Strictly After Every 2nd Row */}

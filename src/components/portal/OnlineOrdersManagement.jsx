@@ -23,6 +23,7 @@ import {
 } from "react-icons/fi";
 import {
   ORDER_STATUSES,
+  PAYMENT_STATUSES,
   COURIER_CARRIERS,
   updateOnlineOrder,
 } from "../../services/orderService";
@@ -72,6 +73,7 @@ const OnlineOrdersManagement = ({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [paymentFilter, setPaymentFilter] = useState("All");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("All");
   const [periodFilter, setPeriodFilter] = useState("all");
 
   // Slide-over Order Fulfillment Drawer state
@@ -79,6 +81,8 @@ const OnlineOrdersManagement = ({
   const [editStatus, setEditStatus] = useState("");
   const [editCarrier, setEditCarrier] = useState("");
   const [editTracking, setEditTracking] = useState("");
+  const [editPaymentStatus, setEditPaymentStatus] = useState("Unpaid");
+  const [editPaymentRef, setEditPaymentRef] = useState("");
   const [editPaymentVerified, setEditPaymentVerified] = useState(false);
   const [editCodCollected, setEditCodCollected] = useState(false);
   const [editNotes, setEditNotes] = useState("");
@@ -96,6 +100,8 @@ const OnlineOrdersManagement = ({
     setEditStatus(order.status || "Order Placed");
     setEditCarrier(order.carrier || "");
     setEditTracking(order.trackingNumber || "");
+    setEditPaymentStatus(order.paymentStatus || (order.paymentVerified ? "Paid / Verified" : "Unpaid"));
+    setEditPaymentRef(order.paymentReference || order.waveTransactionId || "");
     setEditPaymentVerified(Boolean(order.paymentVerified));
     setEditCodCollected(Boolean(order.codCollected));
     setEditNotes(order.internalNotes || "");
@@ -127,6 +133,7 @@ const OnlineOrdersManagement = ({
           (o.email || "").toLowerCase().includes(q) ||
           (o.city || "").toLowerCase().includes(q) ||
           (o.trackingNumber || "").toLowerCase().includes(q) ||
+          (o.paymentReference || "").toLowerCase().includes(q) ||
           (o.waveTransactionId || "").toLowerCase().includes(q);
         if (!hit) return false;
       }
@@ -135,6 +142,12 @@ const OnlineOrdersManagement = ({
       if (
         paymentFilter !== "All" &&
         (o.paymentMethodName || "") !== paymentFilter
+      ) {
+        return false;
+      }
+      if (
+        paymentStatusFilter !== "All" &&
+        (o.paymentStatus || "Unpaid") !== paymentStatusFilter
       ) {
         return false;
       }
@@ -151,7 +164,7 @@ const OnlineOrdersManagement = ({
 
       return true;
     });
-  }, [orders, search, statusFilter, paymentFilter, periodFilter]);
+  }, [orders, search, statusFilter, paymentFilter, paymentStatusFilter, periodFilter]);
 
   // Executive KPIs
   const metrics = useMemo(() => {
@@ -189,8 +202,23 @@ const OnlineOrdersManagement = ({
         ],
       },
       {
+        id: "paymentStatus",
+        label: "Settlement",
+        value: paymentStatusFilter,
+        defaultValue: "All",
+        onChange: setPaymentStatusFilter,
+        options: [
+          { value: "All", label: "All Payment States", count: orders.length },
+          ...PAYMENT_STATUSES.map((ps) => ({
+            value: ps,
+            label: ps,
+            count: orders.filter((o) => (o.paymentStatus || "Unpaid") === ps).length,
+          })),
+        ],
+      },
+      {
         id: "payment",
-        label: "Payment",
+        label: "Method",
         value: paymentFilter,
         defaultValue: "All",
         onChange: setPaymentFilter,
@@ -216,12 +244,13 @@ const OnlineOrdersManagement = ({
         ],
       },
     ],
-    [orders, statusFilter, paymentFilter, periodFilter, paymentMethods]
+    [orders, statusFilter, paymentFilter, paymentStatusFilter, periodFilter, paymentMethods]
   );
 
   const handleResetFilters = () => {
     setStatusFilter("All");
     setPaymentFilter("All");
+    setPaymentStatusFilter("All");
     setPeriodFilter("all");
   };
 
@@ -234,6 +263,8 @@ const OnlineOrdersManagement = ({
         status: editStatus,
         carrier: editCarrier,
         trackingNumber: editTracking,
+        paymentStatus: editPaymentStatus,
+        paymentReference: editPaymentRef,
         paymentVerified: editPaymentVerified,
         codCollected: editCodCollected,
         internalNotes: editNotes,
@@ -271,6 +302,7 @@ const OnlineOrdersManagement = ({
       `Hello ${order.customerName},\n` +
       `Update on your *E-ALL Order ${order.orderId}*:\n` +
       `*Status:* ${editStatus || order.status}\n` +
+      `*Payment:* ${editPaymentStatus || order.paymentStatus || "Unpaid"}\n` +
       (editCarrier ? `*Courier:* ${editCarrier}\n` : "") +
       (editTracking ? `*Tracking #:* ${editTracking}\n` : "") +
       `*Order Total:* ${order.currency || portalCur.currency} ${Number(order.total).toLocaleString(portalCur.locale, { minimumFractionDigits: portalCur.decimals, maximumFractionDigits: portalCur.decimals })}\n\n` +
@@ -291,7 +323,8 @@ const OnlineOrdersManagement = ({
       "City",
       "Country",
       "Payment Method",
-      "Wave TxID",
+      "Payment Status",
+      "Payment Ref",
       `Subtotal (${portalCur.currency})`,
       `Discount (${portalCur.currency})`,
       `Total (${portalCur.currency})`,
@@ -307,7 +340,8 @@ const OnlineOrdersManagement = ({
       `"${o.city || ""}"`,
       `"${o.country || ""}"`,
       `"${o.paymentMethodName || ""}"`,
-      `"${o.waveTransactionId || ""}"`,
+      `"${o.paymentStatus || "Unpaid"}"`,
+      `"${o.paymentReference || o.waveTransactionId || ""}"`,
       Number(o.subtotal || 0).toFixed(2),
       Number(o.discountAmount || 0).toFixed(2),
       Number(o.total || 0).toFixed(2),
@@ -495,25 +529,46 @@ const OnlineOrdersManagement = ({
                         .join(", ") || "—"}
                     </td>
 
-                    {/* Payment + Wave/COD badge */}
+                    {/* Payment Method + Real-Time Settlement Progress Badge */}
                     <td className="py-3.5 px-3 whitespace-nowrap">
                       <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
                         {order.paymentMethodName}
                       </span>
-                      <div className="flex items-center gap-1 mt-0.5">
-                        {order.paymentMethod === "cod" && (
+                      <div className="flex items-center gap-1.5 mt-1">
+                        {order.paymentStatus === "Paid / Verified" || order.paymentVerified ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/25 text-[10px] font-bold">
+                            <FiCheckCircle className="text-[10px]" />
+                            {order.paymentMethod === "cod" ? "COD Settled" : "Paid • Verified"}
+                          </span>
+                        ) : order.paymentStatus === "Awaiting Verification" ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-500/25 text-[10px] font-bold">
+                            ⏳ Verify Ref
+                          </span>
+                        ) : order.paymentStatus === "Payment Link Sent" ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-500/25 text-[10px] font-bold">
+                            🔗 Link Sent
+                          </span>
+                        ) : order.paymentStatus === "Refunded" ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
+                            Refunded
+                          </span>
+                        ) : (
                           <span
-                            className={`text-[10px] font-bold ${order.codCollected
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-amber-600 dark:text-amber-400"
-                              }`}
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-bold border ${
+                              order.paymentMethod === "cod"
+                                ? "bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-500/25"
+                                : "bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-500/25"
+                            }`}
                           >
-                            {order.codCollected ? "COD Settled" : "COD Pending"}
+                            {order.paymentMethod === "cod"
+                              ? "COD Pending"
+                              : "Unpaid • Collect Payment"}
                           </span>
                         )}
-                        {order.waveTransactionId && (
-                          <span className="text-[10px] font-mono text-sky-600 dark:text-sky-400">
-                            Tx: {order.waveTransactionId}
+
+                        {(order.paymentReference || order.waveTransactionId) && (
+                          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                            Ref: {order.paymentReference || order.waveTransactionId}
                           </span>
                         )}
                       </div>
@@ -776,29 +831,90 @@ const OnlineOrdersManagement = ({
                   />
                 </div>
 
-                {/* Payment / Wave / COD Settlement Checkboxes */}
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                {/* Payment Progress, Receipt Reference & Settlement Tracking */}
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                       <FiCreditCard className="text-sky-600 dark:text-sky-400" />
                       <span>Payment: {selectedOrder.paymentMethodName}</span>
                     </span>
-                    {selectedOrder.waveTransactionId && (
-                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold">
-                        Wave ID: {selectedOrder.waveTransactionId}
-                      </span>
-                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        editPaymentStatus === "Paid / Verified"
+                          ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300"
+                          : editPaymentStatus === "Refunded"
+                          ? "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300"
+                          : "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                      }`}
+                    >
+                      {editPaymentStatus}
+                    </span>
                   </div>
 
-                  <div className="flex flex-wrap gap-4 pt-1">
+                  {selectedOrder.paymentMethod === "card" &&
+                    editPaymentStatus !== "Paid / Verified" && (
+                      <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-[11px] text-rose-800 dark:text-rose-200 font-medium leading-relaxed">
+                        <strong>No online gateway charge occurred.</strong> Collect{" "}
+                        <strong>
+                          <AedPrice amount={selectedOrder.total} />
+                        </strong>{" "}
+                        via courier POS terminal, bank transfer, or official payment link before marking as Paid / Verified.
+                      </div>
+                    )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-bold uppercase text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                        Payment Progress
+                      </label>
+                      <select
+                        value={editPaymentStatus}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setEditPaymentStatus(next);
+                          const isPaid = next === "Paid / Verified";
+                          setEditPaymentVerified(isPaid);
+                          if (selectedOrder.paymentMethod === "cod" && isPaid) {
+                            setEditCodCollected(true);
+                          }
+                        }}
+                        className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-semibold outline-none focus:border-sky-600 cursor-pointer"
+                      >
+                        {PAYMENT_STATUSES.map((ps) => (
+                          <option key={ps} value={ps}>
+                            {ps}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold uppercase text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                        POS / Bank / Mobile Tx Ref #
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. POS-48210, FT-99201, WV-..."
+                        value={editPaymentRef}
+                        onChange={(e) => setEditPaymentRef(e.target.value)}
+                        className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl font-mono outline-none focus:border-sky-600"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-4 pt-0.5">
                     <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300 font-medium">
                       <input
                         type="checkbox"
                         checked={editPaymentVerified}
-                        onChange={(e) => setEditPaymentVerified(e.target.checked)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setEditPaymentVerified(checked);
+                          setEditPaymentStatus(checked ? "Paid / Verified" : "Unpaid");
+                        }}
                         className="rounded text-sky-600 cursor-pointer"
                       />
-                      <span>Payment Verified</span>
+                      <span>Funds Received &amp; Verified</span>
                     </label>
 
                     {selectedOrder.paymentMethod === "cod" && (
@@ -806,13 +922,31 @@ const OnlineOrdersManagement = ({
                         <input
                           type="checkbox"
                           checked={editCodCollected}
-                          onChange={(e) => setEditCodCollected(e.target.checked)}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setEditCodCollected(checked);
+                            if (checked) {
+                              setEditPaymentVerified(true);
+                              setEditPaymentStatus("Paid / Verified");
+                            }
+                          }}
                           className="rounded text-emerald-600 cursor-pointer"
                         />
                         <span>COD Cash Collected</span>
                       </label>
                     )}
                   </div>
+
+                  {["Shipped", "Delivered"].includes(editStatus) &&
+                    editPaymentStatus !== "Paid / Verified" &&
+                    selectedOrder.paymentMethod !== "cod" && (
+                      <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5 pt-1">
+                        <FiAlertTriangle className="shrink-0" />
+                        <span>
+                          Reminder: Payment is still marked &ldquo;{editPaymentStatus}&rdquo; — instruct courier to collect on delivery if unpaid.
+                        </span>
+                      </p>
+                    )}
                 </div>
 
                 {/* Restore Stock Option on Cancel/Return */}

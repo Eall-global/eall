@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import {
   FiPlus,
   FiSearch,
@@ -113,8 +113,67 @@ const PurchaseManagement = ({
   const [pasteText, setPasteText] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
 
-  // View Receipt Modal State
+  // View Purchase Details Right-Side Drawer State
   const [viewingPurchase, setViewingPurchase] = useState(null);
+  const [drawerItemSearch, setDrawerItemSearch] = useState("");
+
+  const openPurchaseDrawer = (po) => {
+    setDrawerItemSearch("");
+    setViewingPurchase(po);
+  };
+
+  useEffect(() => {
+    if (!viewingPurchase) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setViewingPurchase(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewingPurchase]);
+
+  const handleExportPurchaseCsv = (po) => {
+    if (!po || !Array.isArray(po.items) || po.items.length === 0) return;
+    const cur = po.currency || portalCur.currency || "AED";
+    const esc = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const headers = [
+      "PO Number",
+      "Date",
+      "Supplier",
+      "Invoice Ref",
+      "SKU",
+      "Product Name",
+      "Brand",
+      "Category",
+      "Inward Qty",
+      `Unit Cost (${cur})`,
+      `Selling Price (${cur})`,
+      `Line Total (${cur})`,
+    ];
+    const rows = po.items.map((item) => [
+      po.purchaseNo,
+      po.purchaseDate || "",
+      po.supplierName || "",
+      po.supplierInvoiceRef || "",
+      item.sku || "",
+      item.name || "",
+      item.brand || "",
+      item.category || "",
+      Number(item.quantity) || 0,
+      Number(item.unitCost || 0).toFixed(2),
+      Number(item.sellingPrice || 0) > 0
+        ? Number(item.sellingPrice).toFixed(2)
+        : "",
+      Number(item.totalCost || 0).toFixed(2),
+    ]);
+    const csv = [headers, ...rows].map((r) => r.map(esc).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${po.purchaseNo || "purchase"}-items.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Filtered Purchases list
   const filteredPurchases = useMemo(() => {
@@ -874,10 +933,18 @@ const PurchaseManagement = ({
                     day: "numeric",
                   });
 
+                  const isViewingThis =
+                    viewingPurchase?.purchaseNo === po.purchaseNo;
+
                   return (
                     <tr
                       key={po.purchaseNo}
-                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors"
+                      onClick={() => openPurchaseDrawer(po)}
+                      className={`cursor-pointer transition-colors ${
+                        isViewingThis
+                          ? "bg-sky-50/70 dark:bg-sky-500/10"
+                          : "hover:bg-slate-50/80 dark:hover:bg-slate-800/60"
+                      }`}
                     >
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -964,13 +1031,16 @@ const PurchaseManagement = ({
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <td
+                        className="py-3.5 px-4 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            onClick={() => setViewingPurchase(po)}
+                            onClick={() => openPurchaseDrawer(po)}
                             className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-500/15 rounded-lg transition cursor-pointer"
-                            title="View Purchase Details / Receipt"
+                            title="View Purchase Details Drawer"
                           >
                             <FiEye className="text-sm" />
                           </button>
@@ -2032,208 +2102,413 @@ const PurchaseManagement = ({
         </div>
       )}
 
-      {/* VIEW PURCHASE DETAILS / RECEIPT MODAL */}
-      {viewingPurchase && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 w-full max-w-xl shadow-2xl my-6 text-left border border-slate-200/80 dark:border-slate-800">
-            <div className="flex items-start justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-              <div>
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/25 inline-block mb-1">
-                  Goods Received Voucher
-                </span>
-                <h3 className="text-lg font-black text-slate-900 dark:text-white font-mono">
-                  #{viewingPurchase.purchaseNo}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Date:{" "}
-                  {new Date(
-                    viewingPurchase.purchaseDate || viewingPurchase.createdAt
-                  ).toLocaleDateString()}
-                  {viewingPurchase.sourceFile
-                    ? ` • Imported from ${viewingPurchase.sourceFile}`
-                    : ""}
-                </p>
-              </div>
+      {/* VIEW PURCHASE DETAILS RIGHT-SIDE SLIDE-OVER DRAWER */}
+      {viewingPurchase &&
+        (() => {
+          const allItems = viewingPurchase.items || [];
+          const q = drawerItemSearch.trim().toLowerCase();
+          const visibleDrawerItems = q
+            ? allItems.filter(
+                (it) =>
+                  (it.name || "").toLowerCase().includes(q) ||
+                  (it.sku || "").toLowerCase().includes(q) ||
+                  (it.brand || "").toLowerCase().includes(q)
+              )
+            : allItems;
 
-              <button
-                type="button"
+          const projectedRetailValue = allItems.reduce((sum, it) => {
+            const sell = Number(it.sellingPrice) || 0;
+            const qty = Number(it.quantity) || 0;
+            return sell > 0 ? sum + sell * qty : sum;
+          }, 0);
+          const costOfPricedItems = allItems.reduce((sum, it) => {
+            const sell = Number(it.sellingPrice) || 0;
+            return sell > 0 ? sum + (Number(it.totalCost) || 0) : sum;
+          }, 0);
+          const projectedProfit =
+            projectedRetailValue > costOfPricedItems
+              ? projectedRetailValue - costOfPricedItems
+              : 0;
+          const formattedDrawerDate = new Date(
+            viewingPurchase.purchaseDate || viewingPurchase.createdAt
+          ).toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          });
+
+          return (
+            <div className="fixed inset-0 z-50 flex justify-end text-left">
+              {/* Backdrop */}
+              <div
                 onClick={() => setViewingPurchase(null)}
-                className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-white transition cursor-pointer"
+                className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px] transition-opacity"
+              />
+
+              {/* Right-Side Drawer Panel */}
+              <aside
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Purchase Order ${viewingPurchase.purchaseNo}`}
+                className="relative z-10 w-full sm:w-[660px] lg:w-[760px] h-dvh bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
               >
-                <FiX className="text-xl" />
-              </button>
-            </div>
-
-            <div className="py-4 grid grid-cols-2 gap-3 text-xs border-b border-slate-100 dark:border-slate-800">
-              <div>
-                <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold block">
-                  Supplier
-                </span>
-                <span className="font-extrabold text-slate-900 dark:text-white text-sm">
-                  {viewingPurchase.supplierName}
-                </span>
-                {viewingPurchase.supplierInvoiceRef && (
-                  <p className="text-slate-500 dark:text-slate-400 font-mono mt-0.5">
-                    Ref: {viewingPurchase.supplierInvoiceRef}
-                  </p>
-                )}
-              </div>
-
-              <div className="text-right">
-                <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold block">
-                  Payment
-                </span>
-                <span className="font-bold text-slate-900 dark:text-white">
-                  {viewingPurchase.paymentMethod}
-                </span>
-                <span className="block text-emerald-600 dark:text-emerald-400 font-bold mt-0.5">
-                  Status: {viewingPurchase.paymentStatus}
-                </span>
-              </div>
-            </div>
-
-            <div className="py-4">
-              <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-2">
-                Procured Line Items
-              </h4>
-              {(viewingPurchase.items || []).length === 0 &&
-              viewingPurchase.recoveredFromAudit ? (
-                <div className="p-4 rounded-xl bg-sky-50/80 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 text-xs text-sky-900 dark:text-sky-200 space-y-1.5">
-                  <p className="font-bold flex items-center gap-1.5">
-                    <FiAlertCircle className="text-sky-600 dark:text-sky-400 shrink-0" />
-                    <span>Recovered from Cloud Audit Trail</span>
-                  </p>
-                  <p className="text-[11.5px] text-sky-800/90 dark:text-sky-200/80 leading-relaxed">
-                    This historical purchase order (+
-                    {Number(viewingPurchase.totalQuantity || 0).toLocaleString()}{" "}
-                    units •{" "}
-                    <AedPrice
-                      amount={viewingPurchase.totalAmount}
-                      symbol={viewingPurchase.currencySymbol || undefined}
-                    />
-                    ) was logged before cross-device purchase cloud mirroring was
-                    enabled. Click <strong>Edit Purchase</strong> below to
-                    re-attach the Excel / SKU line items without modifying current
-                    stock quantities.
-                  </p>
-                </div>
-              ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden text-xs max-h-60 overflow-y-auto">
-                {(viewingPurchase.items || []).map((item) => (
-                  <div
-                    key={item.sku}
-                    className="p-3 flex items-center justify-between gap-2.5 bg-white dark:bg-slate-950/50"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={item.image || "/logo.png"}
-                        alt={item.name}
-                        className="w-9 h-9 rounded-lg object-contain bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0"
-                        onError={(e) => {
-                          e.currentTarget.src = "/logo.png";
-                        }}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="font-bold text-slate-900 dark:text-white truncate">
-                            {item.name}
-                          </p>
-                          {item.isUnlisted && (
-                            <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[9px] font-extrabold shrink-0">
-                              NEW SKU
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <p className="text-[10px] text-slate-400 dark:text-slate-500 font-mono truncate">
-                            {item.sku}
-                          </p>
-                          {Number(item.sellingPrice) > 0 && (
-                            <span className="px-1.5 py-0.2 rounded bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[9.5px] font-mono font-bold shrink-0">
-                              Sell:{" "}
-                              <AedPrice
-                                amount={item.sellingPrice}
-                                symbol={viewingPurchase.currencySymbol || undefined}
-                              />
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                {/* Sticky Drawer Header */}
+                <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 shrink-0">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
+                      <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/25">
+                        Goods Received Voucher
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${
+                          viewingPurchase.paymentStatus === "Paid"
+                            ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/25"
+                            : viewingPurchase.paymentStatus === "Partial"
+                            ? "bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/25"
+                            : "bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/25"
+                        }`}
+                      >
+                        {viewingPurchase.paymentStatus}
+                      </span>
+                      {viewingPurchase.locationCode && (
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                          Hub: {viewingPurchase.locationCode}
+                        </span>
+                      )}
+                      {viewingPurchase.updatedAt && !viewingPurchase.recoveredFromAudit && (
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/25">
+                          Edited
+                        </span>
+                      )}
                     </div>
 
-                    <div className="text-right font-mono shrink-0">
-                      <span className="font-black text-emerald-700 dark:text-emerald-400">
-                        +{Number(item.quantity).toLocaleString()} units
+                    <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                      #{viewingPurchase.purchaseNo}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                      <span className="inline-flex items-center gap-1">
+                        <FiCalendar className="text-[11px]" />
+                        {formattedDrawerDate}
                       </span>
-                      <span className="text-[10px] text-slate-400 dark:text-slate-500 block">
-                        Cost @{" "}
+                      {viewingPurchase.createdBy && (
+                        <span>• Recorded by {viewingPurchase.createdBy}</span>
+                      )}
+                      {viewingPurchase.sourceFile && (
+                        <span>• File: {viewingPurchase.sourceFile}</span>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {allItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleExportPurchaseCsv(viewingPurchase)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+                        title="Export Voucher Items to CSV"
+                      >
+                        <FiDownload className="text-xs" />
+                        <span className="hidden sm:inline">Export CSV</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setViewingPurchase(null)}
+                      className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+                      title="Close Drawer (Esc)"
+                    >
+                      <FiX className="text-lg" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Full-Height Scrollable Drawer Body */}
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+                  {/* 3-Card Summary Strip */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold block tracking-wider">
+                        Supplier &amp; Invoice
+                      </span>
+                      <span className="font-extrabold text-slate-900 dark:text-white text-sm block mt-1 break-words">
+                        {viewingPurchase.supplierName}
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono block mt-0.5">
+                        {viewingPurchase.supplierInvoiceRef
+                          ? `Ref: ${viewingPurchase.supplierInvoiceRef}`
+                          : "No invoice ref"}
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold block tracking-wider">
+                        Payment Method
+                      </span>
+                      <span className="font-extrabold text-slate-900 dark:text-white text-sm block mt-1">
+                        {viewingPurchase.paymentMethod}
+                      </span>
+                      <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">
+                        Status: {viewingPurchase.paymentStatus}
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold block tracking-wider">
+                        {projectedProfit > 0 ? "Projected Margin" : "Shipment Scope"}
+                      </span>
+                      {projectedProfit > 0 ? (
+                        <>
+                          <span className="font-extrabold text-emerald-600 dark:text-emerald-400 font-mono text-sm block mt-1">
+                            +
+                            <AedPrice
+                              amount={projectedProfit}
+                              symbol={viewingPurchase.currencySymbol || undefined}
+                            />
+                          </span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono block mt-0.5">
+                            Retail:{" "}
+                            <AedPrice
+                              amount={projectedRetailValue}
+                              symbol={viewingPurchase.currencySymbol || undefined}
+                            />
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-extrabold text-slate-900 dark:text-white font-mono text-sm block mt-1">
+                            {allItems.length} SKU{allItems.length === 1 ? "" : "s"}
+                          </span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono block mt-0.5">
+                            +{Number(viewingPurchase.totalQuantity || 0).toLocaleString()} units inwarded
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Procured Line Items Section */}
+                  <div className="space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                          Procured Line Items
+                        </h4>
+                        <span className="px-2 py-0.5 rounded-full bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-500/25 text-[10.5px] font-bold">
+                          {allItems.length} {allItems.length === 1 ? "Item" : "Items"}
+                        </span>
+                      </div>
+
+                      {allItems.length > 4 && (
+                        <div className="relative w-full sm:w-64">
+                          <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
+                          <input
+                            type="text"
+                            placeholder="Filter product or SKU..."
+                            value={drawerItemSearch}
+                            onChange={(e) => setDrawerItemSearch(e.target.value)}
+                            className="w-full h-8 pl-8 pr-7 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:border-sky-500 outline-none transition"
+                          />
+                          {drawerItemSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setDrawerItemSearch("")}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                            >
+                              <FiX className="text-xs" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {allItems.length === 0 && viewingPurchase.recoveredFromAudit ? (
+                      <div className="p-4 rounded-2xl bg-sky-50/80 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25 text-xs text-sky-900 dark:text-sky-200 space-y-1.5">
+                        <p className="font-bold flex items-center gap-1.5">
+                          <FiAlertCircle className="text-sky-600 dark:text-sky-400 shrink-0" />
+                          <span>Recovered from Cloud Audit Trail</span>
+                        </p>
+                        <p className="text-[11.5px] text-sky-800/90 dark:text-sky-200/80 leading-relaxed">
+                          This historical purchase order (+
+                          {Number(viewingPurchase.totalQuantity || 0).toLocaleString()}{" "}
+                          units •{" "}
+                          <AedPrice
+                            amount={viewingPurchase.totalAmount}
+                            symbol={viewingPurchase.currencySymbol || undefined}
+                          />
+                          ) was logged before cross-device purchase cloud mirroring
+                          was enabled. Click <strong>Edit Purchase</strong> below to
+                          re-attach the Excel / SKU line items without modifying
+                          current stock quantities.
+                        </p>
+                      </div>
+                    ) : visibleDrawerItems.length === 0 ? (
+                      <div className="p-8 text-center rounded-2xl border border-slate-200 dark:border-slate-800 text-xs text-slate-400">
+                        No items match &ldquo;{drawerItemSearch}&rdquo;.
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-950/40">
+                        {/* Column Header */}
+                        <div className="hidden sm:grid sm:grid-cols-12 gap-3 px-4 py-2.5 bg-slate-50/90 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <div className="col-span-6">Product &amp; SKU</div>
+                          <div className="col-span-2 text-right">Inward Qty</div>
+                          <div className="col-span-2 text-right">Cost / Sell</div>
+                          <div className="col-span-2 text-right">Line Total</div>
+                        </div>
+
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                          {visibleDrawerItems.map((item, idx) => (
+                            <div
+                              key={`${item.sku}-${idx}`}
+                              className="px-4 py-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3 items-center hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors"
+                            >
+                              {/* Product Thumbnail, Full Name & SKU */}
+                              <div className="sm:col-span-6 flex items-start gap-3 min-w-0">
+                                <span className="text-[10.5px] font-mono font-bold text-slate-400 dark:text-slate-500 pt-2.5 w-5 shrink-0">
+                                  {idx + 1}.
+                                </span>
+                                <img
+                                  src={item.image || "/logo.png"}
+                                  alt={item.name}
+                                  className="w-11 h-11 rounded-xl object-contain bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1 shrink-0"
+                                  onError={(e) => {
+                                    e.currentTarget.src = "/logo.png";
+                                  }}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-start gap-1.5 flex-wrap">
+                                    <p className="font-bold text-slate-900 dark:text-white leading-snug break-words">
+                                      {item.name}
+                                    </p>
+                                    {item.isUnlisted && (
+                                      <span className="px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[9px] font-extrabold shrink-0 mt-0.5">
+                                        NEW SKU
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-wrap mt-1">
+                                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                                      {item.sku}
+                                    </span>
+                                    {item.brand && (
+                                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+                                        {item.brand}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Mobile + Desktop Qty / Pricing / Total */}
+                              <div className="sm:col-span-6 grid grid-cols-3 gap-2 items-center pt-1.5 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800 font-mono">
+                                <div className="sm:text-right">
+                                  <span className="sm:hidden text-[9.5px] font-sans uppercase font-bold text-slate-400 block">
+                                    Qty
+                                  </span>
+                                  <span className="font-black text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                    +{Number(item.quantity).toLocaleString()}
+                                  </span>
+                                  <span className="text-[10px] font-sans text-slate-400 block">
+                                    units
+                                  </span>
+                                </div>
+
+                                <div className="text-center sm:text-right">
+                                  <span className="sm:hidden text-[9.5px] font-sans uppercase font-bold text-slate-400 block">
+                                    Cost / Sell
+                                  </span>
+                                  <span className="font-bold text-slate-700 dark:text-slate-200 block whitespace-nowrap">
+                                    <AedPrice
+                                      amount={item.unitCost}
+                                      symbol={viewingPurchase.currencySymbol || undefined}
+                                    />
+                                  </span>
+                                  {Number(item.sellingPrice) > 0 && (
+                                    <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[9.5px] font-bold whitespace-nowrap">
+                                      Sell:{" "}
+                                      <AedPrice
+                                        amount={item.sellingPrice}
+                                        symbol={viewingPurchase.currencySymbol || undefined}
+                                      />
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="text-right">
+                                  <span className="sm:hidden text-[9.5px] font-sans uppercase font-bold text-slate-400 block">
+                                    Line Total
+                                  </span>
+                                  <span className="font-black text-slate-900 dark:text-white whitespace-nowrap text-xs sm:text-[13px]">
+                                    <AedPrice
+                                      amount={item.totalCost}
+                                      symbol={viewingPurchase.currencySymbol || undefined}
+                                    />
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Notes / Remarks */}
+                  {viewingPurchase.notes && (
+                    <div className="p-3.5 rounded-2xl bg-amber-50/60 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/25 text-xs text-slate-700 dark:text-slate-200">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300 block mb-0.5">
+                        Purchase Notes / Remarks
+                      </span>
+                      <p className="leading-relaxed">{viewingPurchase.notes}</p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sticky Drawer Footer */}
+                <div className="px-5 sm:px-6 py-4 bg-slate-50/95 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+                  <div className="flex items-center gap-6 font-mono">
+                    <div>
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400 font-sans font-semibold block">
+                        Total Procured
+                      </span>
+                      <span className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                        +{Number(viewingPurchase.totalQuantity || 0).toLocaleString()} units
+                      </span>
+                    </div>
+                    <div className="h-8 w-px bg-slate-200 dark:bg-slate-800" />
+                    <div>
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400 font-sans font-semibold block">
+                        Total Spend
+                      </span>
+                      <span className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-400">
                         <AedPrice
-                          amount={item.unitCost}
+                          amount={viewingPurchase.totalAmount}
                           symbol={viewingPurchase.currencySymbol || undefined}
                         />
                       </span>
                     </div>
-
-                    <div className="text-right font-mono font-black text-slate-900 dark:text-white w-24 shrink-0">
-                      <AedPrice
-                        amount={item.totalCost}
-                        symbol={viewingPurchase.currencySymbol || undefined}
-                      />
-                    </div>
                   </div>
-                ))}
-              </div>
-              )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditPurchase(viewingPurchase)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      <FiEdit2 className="text-xs" /> Edit Purchase
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewingPurchase(null)}
+                      className="px-5 py-2.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </aside>
             </div>
-
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/70 rounded-2xl flex items-center justify-between font-mono">
-              <div>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-sans block">
-                  Total Procured:
-                </span>
-                <span className="font-black text-slate-900 dark:text-white">
-                  +{Number(viewingPurchase.totalQuantity || 0).toLocaleString()} units
-                </span>
-              </div>
-
-              <div className="text-right">
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-sans block">
-                  Total Spend:
-                </span>
-                <span className="text-lg font-black text-slate-950 dark:text-white">
-                  <AedPrice
-                    amount={viewingPurchase.totalAmount}
-                    symbol={viewingPurchase.currencySymbol || undefined}
-                  />
-                </span>
-              </div>
-            </div>
-
-            {viewingPurchase.notes && (
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-3 italic">
-                Note: {viewingPurchase.notes}
-              </p>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-4">
-              <button
-                type="button"
-                onClick={() => handleOpenEditPurchase(viewingPurchase)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                <FiEdit2 className="text-xs" /> Edit Purchase
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewingPurchase(null)}
-                className="px-5 py-2 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
     </div>
   );
 };

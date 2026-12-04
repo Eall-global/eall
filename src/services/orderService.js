@@ -28,6 +28,14 @@ export const ORDER_STATUSES = [
   "Returned",
 ];
 
+export const PAYMENT_STATUSES = [
+  "Unpaid",
+  "Payment Link Sent",
+  "Awaiting Verification",
+  "Paid / Verified",
+  "Refunded",
+];
+
 export const COURIER_CARRIERS = [
   "E-ALL Dubai Fleet",
   "Aramex",
@@ -45,9 +53,31 @@ const normalizeOrder = (raw, fallbackId = "") => {
   const discountAmount = Number(raw.discountAmount ?? raw.discount ?? 0) || 0;
   const total = Number(raw.total ?? raw.totalAmount ?? subtotal + shippingFee - discountAmount) || 0;
 
+  // Never assume an order is verified unless staff explicitly verified it or collected COD
+  const codCollected = Boolean(raw.codCollected ?? false);
+  const paymentVerified = Boolean(raw.paymentVerified ?? false) || codCollected;
+  const paymentReference = String(
+    raw.paymentReference || raw.waveTransactionId || raw.mobileMoneyRef || ""
+  ).trim();
+
+  let paymentStatus = raw.paymentStatus || "";
+  if (paymentStatus === "Refunded") {
+    paymentStatus = "Refunded";
+  } else if (paymentVerified) {
+    paymentStatus = "Paid / Verified";
+  } else if (PAYMENT_STATUSES.includes(paymentStatus) && paymentStatus !== "Paid / Verified") {
+    // keep explicit non-paid status such as "Payment Link Sent" or "Awaiting Verification"
+  } else if (paymentReference) {
+    paymentStatus = "Awaiting Verification";
+  } else {
+    paymentStatus = "Unpaid";
+  }
+
   return {
     id: orderId,
     orderId,
+    countryCode: raw.countryCode || "AE",
+    currency: raw.currency || "AED",
     customerId: raw.customerId || "",
     customerName: raw.customerName || raw.fullName || "Customer",
     email: raw.email || raw.customerEmail || "",
@@ -58,12 +88,16 @@ const normalizeOrder = (raw, fallbackId = "") => {
     addressLabel: raw.addressLabel || "Home",
     paymentMethod: raw.paymentMethod || "cod",
     paymentMethodName: raw.paymentMethodName || raw.paymentMethod || "Cash on Delivery",
+    cardFulfillmentPreference: raw.cardFulfillmentPreference || "",
     waveTransactionId: raw.waveTransactionId || null,
-    paymentVerified: Boolean(
-      raw.paymentVerified ??
-        (raw.paymentMethod !== "wave" && raw.paymentMethod !== "cod")
-    ),
-    codCollected: Boolean(raw.codCollected ?? false),
+    mobileMoneyPhone: raw.mobileMoneyPhone || null,
+    mobileMoneyRef: raw.mobileMoneyRef || null,
+    paymentReference,
+    paymentStatus,
+    paymentVerified,
+    paymentVerifiedAt: raw.paymentVerifiedAt || null,
+    paymentVerifiedBy: raw.paymentVerifiedBy || null,
+    codCollected,
     appliedCoupon: raw.appliedCoupon || null,
     discountAmount,
     items,
@@ -140,6 +174,8 @@ export const updateOnlineOrder = async (
     status,
     carrier,
     trackingNumber,
+    paymentStatus,
+    paymentReference,
     paymentVerified,
     codCollected,
     internalNotes,
@@ -163,7 +199,11 @@ export const updateOnlineOrder = async (
     for (const item of existing.items || []) {
       if (item.sku) {
         try {
-          await adjustStockDelta(item.sku, Number(item.quantity) || 1);
+          await adjustStockDelta(
+            item.sku,
+            Number(item.quantity) || 1,
+            existing.countryCode || "AE"
+          );
         } catch (err) {
           console.warn(`Could not restore stock for ${item.sku}:`, err?.message || err);
         }
@@ -171,16 +211,45 @@ export const updateOnlineOrder = async (
     }
   }
 
+  const nextCodCollected =
+    codCollected !== undefined ? Boolean(codCollected) : existing.codCollected;
+  let nextPaymentStatus = paymentStatus ?? existing.paymentStatus ?? "Unpaid";
+  let nextPaymentVerified =
+    paymentVerified !== undefined ? Boolean(paymentVerified) : existing.paymentVerified;
+
+  if (paymentStatus !== undefined) {
+    if (paymentStatus === "Paid / Verified") {
+      nextPaymentVerified = true;
+    } else if (paymentStatus !== "Paid / Verified") {
+      nextPaymentVerified = false;
+    }
+  } else if (paymentVerified !== undefined || codCollected !== undefined) {
+    nextPaymentStatus =
+      nextPaymentVerified || nextCodCollected ? "Paid / Verified" : "Unpaid";
+    nextPaymentVerified = nextPaymentVerified || nextCodCollected;
+  }
+
+  const nextPaymentRef =
+    paymentReference !== undefined
+      ? String(paymentReference).trim()
+      : existing.paymentReference || "";
+
   const updatedOrder = {
     ...existing,
     status: nextStatus,
     carrier: carrier !== undefined ? String(carrier).trim() : existing.carrier,
     trackingNumber:
       trackingNumber !== undefined ? String(trackingNumber).trim() : existing.trackingNumber,
-    paymentVerified:
-      paymentVerified !== undefined ? Boolean(paymentVerified) : existing.paymentVerified,
-    codCollected:
-      codCollected !== undefined ? Boolean(codCollected) : existing.codCollected,
+    paymentStatus: nextPaymentStatus,
+    paymentReference: nextPaymentRef,
+    paymentVerified: nextPaymentVerified,
+    paymentVerifiedAt: nextPaymentVerified
+      ? existing.paymentVerifiedAt || now
+      : null,
+    paymentVerifiedBy: nextPaymentVerified
+      ? existing.paymentVerifiedBy || updatedBy
+      : null,
+    codCollected: nextCodCollected,
     internalNotes:
       internalNotes !== undefined ? String(internalNotes).trim() : existing.internalNotes,
     stockRestored: existing.stockRestored || shouldRestoreStock,
@@ -188,7 +257,7 @@ export const updateOnlineOrder = async (
     updatedBy,
   };
 
-  // Persist to Firestore (customer_orders + mirror status to invoices)
+  // Persist to Firestore (customer_orders + mirror status & payment state to invoices)
   const db = getFirebaseDb();
   if (db && isFirebaseConfigured()) {
     try {
@@ -197,6 +266,9 @@ export const updateOnlineOrder = async (
         doc(db, "invoices", orderId),
         {
           status: updatedOrder.status,
+          paymentStatus: updatedOrder.paymentStatus,
+          paymentVerified: updatedOrder.paymentVerified,
+          paymentReference: updatedOrder.paymentReference,
           carrier: updatedOrder.carrier,
           trackingNumber: updatedOrder.trackingNumber,
           updatedAt: now,
@@ -218,18 +290,25 @@ export const updateOnlineOrder = async (
   if (existing.status !== updatedOrder.status) {
     changes.push({ field: "Fulfillment Status", before: existing.status, after: updatedOrder.status });
   }
+  if (existing.paymentStatus !== updatedOrder.paymentStatus) {
+    changes.push({
+      field: "Payment Status",
+      before: existing.paymentStatus || "Unpaid",
+      after: updatedOrder.paymentStatus,
+    });
+  }
+  if ((existing.paymentReference || "") !== (updatedOrder.paymentReference || "")) {
+    changes.push({
+      field: "Payment Ref",
+      before: existing.paymentReference || "—",
+      after: updatedOrder.paymentReference || "—",
+    });
+  }
   if (existing.carrier !== updatedOrder.carrier) {
     changes.push({ field: "Courier", before: existing.carrier || "—", after: updatedOrder.carrier || "—" });
   }
   if (existing.trackingNumber !== updatedOrder.trackingNumber) {
     changes.push({ field: "Tracking #", before: existing.trackingNumber || "—", after: updatedOrder.trackingNumber || "—" });
-  }
-  if (existing.paymentVerified !== updatedOrder.paymentVerified) {
-    changes.push({
-      field: "Payment Verified",
-      before: existing.paymentVerified ? "Verified" : "Unverified",
-      after: updatedOrder.paymentVerified ? "Verified" : "Unverified",
-    });
   }
   if (existing.codCollected !== updatedOrder.codCollected) {
     changes.push({

@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef } from "react";
+import { useMemo, useState, useRef, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   FiSearch,
@@ -9,6 +9,7 @@ import {
   FiRotateCcw,
   FiGlobe,
   FiPackage,
+  FiCheck,
 } from "react-icons/fi";
 import ProductSubCategories from "../../components/products/ProductSubCategories";
 import ProductGrid from "../../components/products/ProductGrid";
@@ -23,37 +24,50 @@ import { useCountry } from "../../context/CountryContext";
 import { slugify } from "../../utils/slugify";
 
 const DEPARTMENT_SHORTCUTS = [
-  { id: "all", label: "All Departments", category: "All", subcategory: "All" },
+  { id: "all", label: "All Departments", mobileLabel: "All", category: "All", subcategory: "All" },
   {
     id: "smartphones",
     label: "Smartphones",
+    mobileLabel: "Smartphones",
     category: "mobile-devices",
     subcategory: "smartphones",
   },
   {
     id: "feature-phones",
     label: "Feature Phones",
+    mobileLabel: "Feature Phones",
     category: "mobile-devices",
     subcategory: "feature-phones",
   },
   {
-    id: "tablets",
-    label: "Tablets & iPad",
-    category: "mobile-devices",
-    subcategory: "tablets",
-  },
-  {
     id: "audio",
     label: "Audio & Earbuds",
+    mobileLabel: "Audio",
     category: "consumer-electronics",
     subcategory: "audio",
   },
   {
+    id: "tablets",
+    label: "Tablets & iPad",
+    mobileLabel: "Tablets",
+    category: "mobile-devices",
+    subcategory: "tablets",
+  },
+  {
     id: "wearables",
     label: "Smartwatches & Wearables",
+    mobileLabel: "Wearables",
     category: "consumer-electronics",
     subcategory: "wearables",
   },
+];
+
+const SORT_OPTIONS = [
+  { value: "featured", label: "Sort: Featured", shortLabel: "Featured" },
+  { value: "latest", label: "Sort: New Arrivals", shortLabel: "New Arrivals" },
+  { value: "price-low", label: "Price: Low to High", shortLabel: "Price: Low → High" },
+  { value: "price-high", label: "Price: High to Low", shortLabel: "Price: High → Low" },
+  { value: "name", label: "Name: A – Z", shortLabel: "Name: A – Z" },
 ];
 
 const AllProductsPage = () => {
@@ -78,6 +92,44 @@ const AllProductsPage = () => {
   const [searchInput, setSearchInput] = useState(null);
   const search = searchInput !== null ? searchInput : urlSearch;
   const [rfqOpen, setRfqOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileSheetOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setMobileSheetOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileSheetOpen]);
+
+  // Prioritize stocked brands first (and hide 0-stock brands on strict local country storefronts)
+  const displayBrands = useMemo(() => {
+    const counts = new Map();
+    const inStockCounts = new Map();
+    products.forEach((p) => {
+      const slug = slugify(p.brandSlug || p.brand || "");
+      if (!slug) return;
+      counts.set(slug, (counts.get(slug) || 0) + 1);
+      if (p.hasLocalStock || Number(p.localQuantity || 0) > 0) {
+        inStockCounts.set(slug, (inStockCounts.get(slug) || 0) + 1);
+      }
+    });
+
+    const filtered = isStrictLocalCountry
+      ? brands.filter(
+          (b) =>
+            (counts.get(slugify(b.slug)) || 0) > 0 ||
+            slugify(brand) === slugify(b.slug)
+        )
+      : [...brands];
+
+    return filtered.sort((a, b) => {
+      const aStock = (inStockCounts.get(slugify(a.slug)) || 0) > 0 ? 1 : 0;
+      const bStock = (inStockCounts.get(slugify(b.slug)) || 0) > 0 ? 1 : 0;
+      return bStock - aStock;
+    });
+  }, [products, isStrictLocalCountry, brand]);
 
   // 24 products per page (divisible by 2, 3, 4, and 6 columns)
   const [currentPage, setCurrentPage] = useState(1);
@@ -326,17 +378,34 @@ const AllProductsPage = () => {
     selectedFamily !== "All" ||
     Boolean(search);
 
+  const mobileSheetBadgeCount =
+    (brand !== "All" ? 1 : 0) +
+    (sort !== "featured" ? 1 : 0) +
+    (search ? 1 : 0) +
+    (selectedFamily !== "All" ? 1 : 0);
+
+  const activeBrandLabel = useMemo(() => {
+    if (brand === "All") return "";
+    const found = brands.find((b) => slugify(b.slug) === slugify(brand));
+    return found ? found.name : brand;
+  }, [brand]);
+
+  const activeSortShortLabel = useMemo(() => {
+    const found = SORT_OPTIONS.find((o) => o.value === sort);
+    return found ? found.shortLabel : "Featured";
+  }, [sort]);
+
   return (
     <div className="bg-slate-50/40 min-h-screen pt-[82px] sm:pt-[96px] xl:pt-[142px] pb-16 text-left">
       {/* Scroll-anchor for smooth pagination jumping */}
       <div ref={catalogTopRef} className="scroll-mt-32" />
 
       {/* ================================================================= */}
-      {/* COMPACT MOBILE-FIRST CATALOG FILTER & SORT TOOLBAR                */}
+      {/* BREADCRUMB (Scrolls naturally on mobile) + DESKTOP TOOLBAR (md+)  */}
       {/* ================================================================= */}
-      <div className="bg-white border-b border-slate-200/80">
-        <div className="w-full px-3 sm:px-6 lg:px-8 py-3 sm:py-4 space-y-2.5 sm:space-y-3">
-          {/* Compact Breadcrumb + Subtle Utilities (No Redundant Hero Heading / Count) */}
+      <div className="bg-white md:border-b md:border-slate-200/80">
+        <div className="w-full px-3 sm:px-6 lg:px-8 pt-2 pb-1 sm:py-3.5 space-y-2 sm:space-y-3">
+          {/* Thin Breadcrumb + Item Count (Mobile) / Utilities (Desktop) */}
           <div className="flex items-center justify-between gap-2">
             <nav
               aria-label="Breadcrumb"
@@ -355,11 +424,15 @@ const AllProductsPage = () => {
             </nav>
 
             <div className="flex items-center gap-2 shrink-0">
+              <span className="md:hidden text-[11px] text-slate-500 font-semibold">
+                <strong className="text-slate-900 font-bold">{totalProducts}</strong>{" "}
+                items
+              </span>
               {hasActiveFilters && (
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                  className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
                 >
                   <FiRotateCcw className="text-[11px]" />
                   <span>Reset</span>
@@ -376,105 +449,200 @@ const AllProductsPage = () => {
             </div>
           </div>
 
-          {/* 1-CLICK DEPARTMENT SHORTCUT RAIL */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {DEPARTMENT_SHORTCUTS.map((dept) => {
-              const isActive =
-                slugify(category) === slugify(dept.category) &&
-                slugify(urlSubCategory) === slugify(dept.subcategory);
-              return (
-                <button
-                  key={dept.id}
-                  type="button"
-                  onClick={() => handleSelectDepartment(dept)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                    isActive
-                      ? "bg-slate-900 text-white shadow-2xs"
-                      : "bg-slate-100/90 hover:bg-slate-200/70 text-slate-700"
-                  }`}
-                >
-                  {dept.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* BRAND PILLS + COMPACT SEARCH & SORT CONTROLS */}
-          <div className="pt-2 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-            {/* Brand Quick Pills */}
+          {/* --------------------------------------------------------------- */}
+          {/* DESKTOP / TABLET (md+): FULL MERCHANDISING FILTER TOOLBAR       */}
+          {/* --------------------------------------------------------------- */}
+          <div className="hidden md:block space-y-2.5">
+            {/* 1-Click Department Shortcut Rail */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-0.5 shrink-0">
-                Brand:
-              </span>
-              <button
-                type="button"
-                onClick={() => handleSelectBrand("All")}
-                className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 ${
-                  brand === "All"
-                    ? "bg-sky-700 text-white"
-                    : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300"
-                }`}
-              >
-                All
-              </button>
-              {brands.map((b) => {
-                const isActive = slugify(brand) === slugify(b.slug);
+              {DEPARTMENT_SHORTCUTS.map((dept) => {
+                const isActive =
+                  slugify(category) === slugify(dept.category) &&
+                  slugify(urlSubCategory) === slugify(dept.subcategory);
                 return (
                   <button
-                    key={b.slug}
+                    key={dept.id}
                     type="button"
-                    onClick={() => handleSelectBrand(b.slug)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 ${
+                    onClick={() => handleSelectDepartment(dept)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                       isActive
-                        ? "bg-sky-700 text-white"
-                        : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300"
+                        ? "bg-slate-900 text-white shadow-2xs"
+                        : "bg-slate-100/90 hover:bg-slate-200/70 text-slate-700"
                     }`}
                   >
-                    {b.name}
+                    {dept.label}
                   </button>
                 );
               })}
             </div>
 
-            {/* Compact Search + Sort Controls (Clean Mobile Typography) */}
-            <div className="grid grid-cols-12 sm:flex items-center gap-2">
-              <div className="relative col-span-6 sm:w-56">
-                <FiSearch className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  placeholder="Filter model, SKU..."
-                  className="w-full h-9 pl-8 pr-7 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-sky-600 text-xs text-slate-900 placeholder:text-slate-400 outline-none transition"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => handleSearchChange("")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                  >
-                    <FiX className="text-xs" />
-                  </button>
-                )}
+            {/* Brand Pills + Compact Search & Sort Controls */}
+            <div className="pt-2 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-0.5 shrink-0">
+                  Brand:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSelectBrand("All")}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 ${
+                    brand === "All"
+                      ? "bg-sky-700 text-white"
+                      : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300"
+                  }`}
+                >
+                  All
+                </button>
+                {displayBrands.map((b) => {
+                  const isActive = slugify(brand) === slugify(b.slug);
+                  return (
+                    <button
+                      key={b.slug}
+                      type="button"
+                      onClick={() => handleSelectBrand(b.slug)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 ${
+                        isActive
+                          ? "bg-sky-700 text-white"
+                          : "bg-white border border-slate-200 text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      {b.name}
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="relative col-span-6 sm:w-auto shrink-0">
-                <FiSliders className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
-                <select
-                  value={sort}
-                  onChange={(e) => handleSortChange(e.target.value)}
-                  className="w-full h-9 pl-7 pr-6 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none focus:border-sky-600 cursor-pointer"
-                >
-                  <option value="featured">Sort: Featured</option>
-                  <option value="latest">Sort: New Arrivals</option>
-                  <option value="price-low">Price: Low to High</option>
-                  <option value="price-high">Price: High to Low</option>
-                  <option value="name">Name: A – Z</option>
-                </select>
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="relative w-56">
+                  <FiSearch className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    placeholder="Filter model, SKU..."
+                    className="w-full h-9 pl-8 pr-7 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-sky-600 text-xs text-slate-900 placeholder:text-slate-400 outline-none transition"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => handleSearchChange("")}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <FiX className="text-xs" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative shrink-0">
+                  <FiSliders className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none" />
+                  <select
+                    value={sort}
+                    onChange={(e) => handleSortChange(e.target.value)}
+                    className="h-9 pl-7 pr-6 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none focus:border-sky-600 cursor-pointer"
+                  >
+                    {SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
           </div>
         </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* STICKY MOBILE 1-ROW FILTER & DEPARTMENT BAR (Docks under Header)  */}
+      {/* ================================================================= */}
+      <div className="md:hidden sticky top-[var(--eall-header-h,53px)] z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-[0_2px_8px_rgba(15,23,42,0.03)] px-3 py-2 space-y-1.5 transition-[top] duration-200">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {/* Pinned Filter & Sort Bottom-Sheet Trigger */}
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen(true)}
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap transition shrink-0 cursor-pointer border ${
+              mobileSheetBadgeCount > 0
+                ? "bg-sky-700 text-white border-sky-700 shadow-2xs"
+                : "bg-slate-50 text-slate-800 border-slate-200/90 active:bg-slate-100"
+            }`}
+          >
+            <FiSliders className="text-xs shrink-0" />
+            <span>Filter &amp; Sort</span>
+            {mobileSheetBadgeCount > 0 && (
+              <span className="w-4 h-4 rounded-full bg-white text-sky-800 text-[10px] font-black inline-flex items-center justify-center">
+                {mobileSheetBadgeCount}
+              </span>
+            )}
+          </button>
+
+          <span className="h-4 w-px bg-slate-200 shrink-0" />
+
+          {/* Same-Row Department Pills */}
+          {DEPARTMENT_SHORTCUTS.map((dept) => {
+            const isActive =
+              slugify(category) === slugify(dept.category) &&
+              slugify(urlSubCategory) === slugify(dept.subcategory);
+            return (
+              <button
+                key={dept.id}
+                type="button"
+                onClick={() => handleSelectDepartment(dept)}
+                className={`h-8 px-3 rounded-full text-[11.5px] font-semibold whitespace-nowrap transition shrink-0 cursor-pointer ${
+                  isActive
+                    ? "bg-slate-900 text-white shadow-2xs"
+                    : "bg-slate-100/90 text-slate-700 active:bg-slate-200"
+                }`}
+              >
+                {dept.mobileLabel || dept.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Dismissible Active Chips ONLY when Brand / Sort / Search is applied */}
+        {(brand !== "All" || Boolean(search) || sort !== "featured") && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+            {brand !== "All" && (
+              <button
+                type="button"
+                onClick={() => handleSelectBrand("All")}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 text-[10.5px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Brand: {activeBrandLabel}</span>
+                <FiX className="text-[11px]" />
+              </button>
+            )}
+            {sort !== "featured" && (
+              <button
+                type="button"
+                onClick={() => handleSortChange("featured")}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-[10.5px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>{activeSortShortLabel}</span>
+                <FiX className="text-[11px]" />
+              </button>
+            )}
+            {search && (
+              <button
+                type="button"
+                onClick={() => handleSearchChange("")}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>&ldquo;{search}&rdquo;</span>
+                <FiX className="text-[11px]" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="text-[10.5px] font-bold text-slate-500 underline px-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
       </div>
 
       {/* SUB-CATEGORY FAMILY PILLS */}
@@ -486,8 +654,8 @@ const AllProductsPage = () => {
         />
       )}
 
-      {/* PRODUCT COUNT STRIP */}
-      <div className="w-full px-3 sm:px-6 lg:px-8 pt-3 flex items-center justify-between text-[11px] sm:text-xs text-slate-500 font-medium">
+      {/* PRODUCT COUNT STRIP (Desktop/Tablet — Mobile shows compact count in header) */}
+      <div className="hidden md:flex w-full px-3 sm:px-6 lg:px-8 pt-3 items-center justify-between text-xs text-slate-500 font-medium">
         <span>
           Showing{" "}
           <strong className="text-slate-900 font-bold">
@@ -561,6 +729,196 @@ const AllProductsPage = () => {
         </div>
       ) : (
         <ProductEmptyState />
+      )}
+
+      {/* MOBILE FILTER & SORT SLIDE-UP BOTTOM SHEET */}
+      {mobileSheetOpen && (
+        <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end text-left">
+          <div
+            onClick={() => setMobileSheetOpen(false)}
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
+          />
+
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Filter and Sort Products"
+            className="relative z-10 bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 max-h-[84dvh] flex flex-col overflow-hidden"
+          >
+            {/* Drag Handle + Header */}
+            <div className="pt-2.5 pb-3 px-4 border-b border-slate-100 shrink-0">
+              <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto mb-2.5" />
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-sm font-black text-slate-900">
+                    Filter &amp; Sort
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    {totalProducts} {totalProducts === 1 ? "product" : "products"} available
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheetOpen(false)}
+                    className="p-1.5 rounded-xl bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <FiX className="text-base" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Scrollable Filter Sections */}
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 text-xs">
+              {/* 1. Quick Model / SKU Filter */}
+              <div>
+                <label className="block text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Filter by Model or SKU
+                </label>
+                <div className="relative">
+                  <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    placeholder="e.g. iPhone 16 Pro, HMD 100, Galaxy S25..."
+                    className="w-full h-10 pl-9 pr-8 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-sky-600 text-xs text-slate-900 placeholder:text-slate-400 outline-none"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => handleSearchChange("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <FiX className="text-sm" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 2. Sort By */}
+              <div>
+                <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                  Sort By
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {SORT_OPTIONS.map((opt) => {
+                    const isSelected = sort === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => handleSortChange(opt.value)}
+                        className={`px-3 py-2.5 rounded-xl border text-left font-bold text-xs flex items-center justify-between gap-1.5 transition cursor-pointer ${
+                          isSelected
+                            ? "bg-sky-50 border-sky-600 text-sky-900"
+                            : "bg-white border-slate-200 text-slate-700"
+                        }`}
+                      >
+                        <span className="truncate">{opt.shortLabel}</span>
+                        {isSelected && <FiCheck className="text-sky-700 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Department */}
+              <div>
+                <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                  Department
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {DEPARTMENT_SHORTCUTS.map((dept) => {
+                    const isActive =
+                      slugify(category) === slugify(dept.category) &&
+                      slugify(urlSubCategory) === slugify(dept.subcategory);
+                    return (
+                      <button
+                        key={dept.id}
+                        type="button"
+                        onClick={() => handleSelectDepartment(dept)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                          isActive
+                            ? "bg-slate-900 text-white"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {dept.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. Brand */}
+              <div>
+                <span className="block text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                  Brand
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectBrand("All")}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                      brand === "All"
+                        ? "bg-sky-700 text-white"
+                        : "bg-white border border-slate-200 text-slate-700"
+                    }`}
+                  >
+                    All Brands
+                  </button>
+                  {displayBrands.map((b) => {
+                    const isActive = slugify(brand) === slugify(b.slug);
+                    return (
+                      <button
+                        key={b.slug}
+                        type="button"
+                        onClick={() => handleSelectBrand(b.slug)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                          isActive
+                            ? "bg-sky-700 text-white"
+                            : "bg-white border border-slate-200 text-slate-700"
+                        }`}
+                      >
+                        {b.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Sticky Bottom Sheet CTA */}
+            <div className="p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] bg-slate-50 border-t border-slate-200 flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRfqOpen(true)}
+                className="px-3.5 h-11 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 text-xs font-extrabold whitespace-nowrap cursor-pointer"
+              >
+                B2B Quote
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                className="flex-1 h-11 rounded-xl bg-slate-900 active:bg-slate-800 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+              >
+                Show {totalProducts} {totalProducts === 1 ? "Item" : "Items"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <QuickRfqModal

@@ -79,11 +79,28 @@ const Header = () => {
   const [searchFocused, setSearchFocused] = useState(false);
 
   const headerRef = useRef(null);
+  const fixedHeaderElRef = useRef(null);
   const searchBoxRef = useRef(null);
   const countryDropdownRef = useRef(null);
   const isScrolled = useScrollPosition(48);
   const navigate = useNavigate();
   const location = useLocation();
+
+  // Sync live fixed <header> height to `--eall-header-h` so sticky bars dock pixel-flush on scroll
+  useEffect(() => {
+    const el = fixedHeaderElRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const syncHeight = () => {
+      document.documentElement.style.setProperty(
+        "--eall-header-h",
+        `${el.offsetHeight}px`
+      );
+    };
+    syncHeight();
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -182,7 +199,10 @@ const Header = () => {
   return (
     <>
       <div ref={headerRef}>
-        <header className="fixed top-0 left-0 w-full z-50 bg-white/95 backdrop-blur-md shadow-xs border-b border-slate-200/80 transition-all duration-200">
+        <header
+          ref={fixedHeaderElRef}
+          className="fixed top-0 left-0 w-full z-50 bg-white/95 backdrop-blur-md shadow-xs border-b border-slate-200/80 transition-all duration-200"
+        >
           {/* GEOLOCATION SUGGESTION BAR (When detected visitor country differs from URL) */}
           {detectedCountry && !isScrolled && (
             <div className="bg-sky-700 text-white border-b border-sky-600">

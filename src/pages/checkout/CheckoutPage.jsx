@@ -53,6 +53,10 @@ const COUNTRIES = [
   "Oman",
 ];
 
+// Gate online card/BNPL gateways until live merchant credentials are configured
+const ONLINE_GATEWAY_LIVE =
+  import.meta.env.VITE_PAYMENT_GATEWAY_LIVE === "true";
+
 // 🍏 Client-side Apple Device / Apple Pay detector
 const checkIsAppleDevice = () => {
   if (typeof window === "undefined") return false;
@@ -88,20 +92,33 @@ const CheckoutPage = () => {
   // Detect Apple Device for Apple Pay conditional rendering
   const isApple = useMemo(() => checkIsAppleDevice(), []);
 
-  // Allowed payment methods for active country
+  // Allowed payment methods for active country (hiding online-only gateways until live merchant account is connected)
   const allowedMethods = useMemo(() => {
-    const list = Array.isArray(activeCountry.paymentMethods) && activeCountry.paymentMethods.length > 0
-      ? activeCountry.paymentMethods
-      : ["card", "cod", "wire"];
-    return list.filter((m) => (m === "apple_pay" ? isApple : true));
+    const list =
+      Array.isArray(activeCountry.paymentMethods) &&
+      activeCountry.paymentMethods.length > 0
+        ? activeCountry.paymentMethods
+        : ["cod", "card", "wire"];
+    return list.filter((m) => {
+      if (!ONLINE_GATEWAY_LIVE && ["apple_pay", "tabby", "tamara"].includes(m)) {
+        return false;
+      }
+      if (m === "apple_pay") return isApple;
+      return true;
+    });
   }, [activeCountry.paymentMethods, isApple]);
 
   const [selectedPaymentRaw, setSelectedPayment] = useState(null);
+  const defaultPayment = allowedMethods.includes("cod")
+    ? "cod"
+    : allowedMethods[0] || "cod";
   const selectedPayment =
     selectedPaymentRaw && allowedMethods.includes(selectedPaymentRaw)
       ? selectedPaymentRaw
-      : allowedMethods[0] || "card";
+      : defaultPayment;
 
+  const [cardFulfillmentPref, setCardFulfillmentPref] = useState("pos_on_delivery");
+  const [wireReference, setWireReference] = useState("");
   const [waveTransactionId, setWaveTransactionId] = useState("");
   const [mobileMoneyPhone, setMobileMoneyPhone] = useState("");
   const [mobileMoneyRef, setMobileMoneyRef] = useState("");
@@ -382,9 +399,15 @@ const CheckoutPage = () => {
     const deliveryDetails = activeAddress || addressFormData;
     const orderId = `EALL-${selectedPayment.toUpperCase().replace(/[^A-Z0-9]/g, "")}-${Math.floor(100000 + Math.random() * 900000)}`;
 
+    const resolvedCardMethodName = ONLINE_GATEWAY_LIVE
+      ? "Debit / Credit Card"
+      : cardFulfillmentPref === "payment_link"
+      ? "Official Payment Link (Card / Apple Pay)"
+      : "Card on Delivery (POS Machine)";
+
     const paymentMethodNames = {
       apple_pay: "Apple Pay",
-      card: "Debit / Credit Card",
+      card: resolvedCardMethodName,
       mpesa: "M-Pesa (Safaricom Kenya)",
       wave: "Wave Money Transfer",
       orange_money: "Orange Money",
@@ -399,6 +422,15 @@ const CheckoutPage = () => {
     const isMobileMoney = ["wave", "mpesa", "orange_money", "mtn_momo", "airtel_money"].includes(
       selectedPayment
     );
+
+    const submittedRef =
+      selectedPayment === "wave"
+        ? waveTransactionId.trim()
+        : isMobileMoney
+        ? mobileMoneyRef.trim()
+        : selectedPayment === "wire"
+        ? wireReference.trim()
+        : "";
 
     const newOrder = {
       orderId,
@@ -416,9 +448,17 @@ const CheckoutPage = () => {
       addressLabel: deliveryDetails.label || "Home",
       paymentMethod: selectedPayment,
       paymentMethodName: paymentMethodNames[selectedPayment] || selectedPayment,
+      cardFulfillmentPreference:
+        selectedPayment === "card" && !ONLINE_GATEWAY_LIVE
+          ? cardFulfillmentPref
+          : "",
       waveTransactionId: selectedPayment === "wave" ? waveTransactionId.trim() : null,
       mobileMoneyPhone: isMobileMoney && selectedPayment !== "wave" ? mobileMoneyPhone.trim() : null,
       mobileMoneyRef: isMobileMoney && selectedPayment !== "wave" ? mobileMoneyRef.trim() : null,
+      paymentReference: submittedRef || "",
+      paymentStatus: submittedRef ? "Awaiting Verification" : "Unpaid",
+      paymentVerified: false,
+      codCollected: false,
       appliedCoupon: appliedCoupon ? appliedCoupon.code : null,
       discountAmount: discountAmount,
       items: [...items],
@@ -1133,7 +1173,7 @@ const CheckoutPage = () => {
                   </div>
                 )}
 
-                {/* 💳 DEBIT / CREDIT CARD */}
+                {/* 💳 DEBIT / CREDIT CARD (POS ON DELIVERY OR PAYMENT LINK WHEN NO GATEWAY IS LIVE) */}
                 {allowedMethods.includes("card") && (
                   <div
                     onClick={() => setSelectedPayment("card")}
@@ -1144,11 +1184,22 @@ const CheckoutPage = () => {
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <div className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs flex items-center gap-1">
+                        <div className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-xs flex items-center gap-1 shrink-0">
                           <FiCreditCard className="text-sm" />
                           <span className="font-mono text-[10px]">CARD</span>
                         </div>
-                        <span className="font-bold text-slate-900 text-xs sm:text-sm">Debit / Credit Card</span>
+                        <div>
+                          <span className="font-bold text-slate-900 text-xs sm:text-sm block">
+                            {ONLINE_GATEWAY_LIVE
+                              ? "Debit / Credit Card"
+                              : "Card on Delivery / Payment Link"}
+                          </span>
+                          <p className="text-[10.5px] text-slate-500">
+                            {ONLINE_GATEWAY_LIVE
+                              ? "Visa, Mastercard & 3D-Secure"
+                              : "Pay via courier POS terminal at delivery or request an official payment link"}
+                          </p>
+                        </div>
                       </div>
 
                       <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${selectedPayment === "card" ? "border-sky-600 bg-sky-600 text-white" : "border-slate-300 bg-white"
@@ -1157,7 +1208,53 @@ const CheckoutPage = () => {
                       </div>
                     </div>
 
-                    {selectedPayment === "card" && (
+                    {selectedPayment === "card" && !ONLINE_GATEWAY_LIVE && (
+                      <div
+                        className="pt-2.5 border-t border-sky-200/60 space-y-2 text-xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCardFulfillmentPref("pos_on_delivery")}
+                            className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                              cardFulfillmentPref === "pos_on_delivery"
+                                ? "bg-white border-sky-600 ring-1 ring-sky-500/20"
+                                : "bg-white/70 border-slate-200 hover:border-slate-300"
+                            }`}
+                          >
+                            <span className="font-bold text-slate-900 text-xs block">
+                              Tap Card on Delivery (POS)
+                            </span>
+                            <span className="text-[10.5px] text-slate-500 block mt-0.5">
+                              Visa, Mastercard or Apple Pay on courier terminal
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setCardFulfillmentPref("payment_link")}
+                            className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                              cardFulfillmentPref === "payment_link"
+                                ? "bg-white border-sky-600 ring-1 ring-sky-500/20"
+                                : "bg-white/70 border-slate-200 hover:border-slate-300"
+                            }`}
+                          >
+                            <span className="font-bold text-slate-900 text-xs block">
+                              Request Payment Link
+                            </span>
+                            <span className="text-[10.5px] text-slate-500 block mt-0.5">
+                              Sent to your WhatsApp / Email before dispatch
+                            </span>
+                          </button>
+                        </div>
+                        <p className="text-[10.5px] text-sky-900/80 bg-white/80 border border-sky-100 rounded-lg px-2.5 py-1.5 font-medium">
+                          No card details are collected on this page — you only pay when tapping on our POS terminal or via verified payment link.
+                        </p>
+                      </div>
+                    )}
+
+                    {selectedPayment === "card" && ONLINE_GATEWAY_LIVE && (
                       <div className="pt-2 border-t border-sky-200/60 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                         <input
                           type="text"
@@ -1276,27 +1373,47 @@ const CheckoutPage = () => {
                 {allowedMethods.includes("wire") && (
                   <div
                     onClick={() => setSelectedPayment("wire")}
-                    className={`p-3.5 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-3 ${selectedPayment === "wire"
+                    className={`p-3.5 rounded-2xl border transition cursor-pointer flex flex-col gap-2.5 ${selectedPayment === "wire"
                         ? "bg-sky-50/80 border-sky-600 shadow-2xs ring-1 ring-sky-600/20"
                         : "bg-white border-slate-200/90 hover:border-slate-300"
                       }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[10.5px]">
-                        WIRE
-                      </span>
-                      <div>
-                        <span className="font-bold text-slate-900 text-xs sm:text-sm">Direct Bank Transfer</span>
-                        <p className="text-[10.5px] text-slate-400">
-                          Direct transfer to {activeCountry.legalEntityName}
-                        </p>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-mono font-bold text-[10.5px]">
+                          WIRE
+                        </span>
+                        <div>
+                          <span className="font-bold text-slate-900 text-xs sm:text-sm">Direct Bank Transfer</span>
+                          <p className="text-[10.5px] text-slate-400">
+                            Direct transfer to {activeCountry.legalEntityName}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${selectedPayment === "wire" ? "border-sky-600 bg-sky-600 text-white" : "border-slate-300 bg-white"
+                        }`}>
+                        {selectedPayment === "wire" && <FiCheck className="text-[10px]" />}
                       </div>
                     </div>
 
-                    <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${selectedPayment === "wire" ? "border-sky-600 bg-sky-600 text-white" : "border-slate-300 bg-white"
-                      }`}>
-                      {selectedPayment === "wire" && <FiCheck className="text-[10px]" />}
-                    </div>
+                    {selectedPayment === "wire" && (
+                      <div
+                        className="pt-2 border-t border-sky-200/60 space-y-2 text-xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <p className="text-[10.5px] text-slate-600 bg-white/80 border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                          Beneficiary: <strong>{activeCountry.legalEntityName}</strong>. Place your order to get your Order Ref and share your bank transfer receipt with our sales desk.
+                        </p>
+                        <input
+                          type="text"
+                          placeholder="Bank Transfer Reference / Receipt # (Optional if already transferred)"
+                          value={wireReference}
+                          onChange={(e) => setWireReference(e.target.value.toUpperCase())}
+                          className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-900"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 

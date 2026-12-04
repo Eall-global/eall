@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import {
   getFirebaseDb,
@@ -10,7 +11,6 @@ import {
   getDocs,
   query,
   where,
-  orderBy,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithEmailAndPassword,
@@ -117,7 +117,7 @@ export const CustomerAuthProvider = ({ children }) => {
 
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
-        const profile = await syncCustomerProfile(firebaseUser.uid, {
+        await syncCustomerProfile(firebaseUser.uid, {
           email: firebaseUser.email,
           fullName: firebaseUser.displayName,
           phone: firebaseUser.phoneNumber,
@@ -442,11 +442,16 @@ export const CustomerAuthProvider = ({ children }) => {
         // Also save to global invoices collection
         await setDoc(doc(db, "invoices", newOrder.orderId), {
           invoiceNo: newOrder.orderId,
+          countryCode: newOrder.countryCode || "AE",
+          currency: newOrder.currency || "AED",
           customerName: newOrder.customerName,
           customerPhone: newOrder.phone,
           customerEmail: newOrder.email,
           customerAddress: `${newOrder.shippingAddress}, ${newOrder.city}, ${newOrder.country}`,
           paymentMethod: newOrder.paymentMethodName || newOrder.paymentMethod,
+          paymentStatus: newOrder.paymentStatus || "Unpaid",
+          paymentVerified: Boolean(newOrder.paymentVerified),
+          paymentReference: newOrder.paymentReference || newOrder.waveTransactionId || null,
           waveTransactionId: newOrder.waveTransactionId || null,
           items: newOrder.items,
           subtotal: newOrder.subtotal,
