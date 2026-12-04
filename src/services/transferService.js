@@ -701,6 +701,8 @@ export const receiveTransferShipment = async (
 
     finalizedItems.push({
       ...item,
+      baseCostLocal: Math.round(baseCostLocal * 100) / 100,
+      overheadPerUnitLocal: Math.round(overheadPerUnitLocal * 100) / 100,
       landedCostLocal,
       appliedPriceLocal: nextPriceLocal,
     });
@@ -714,8 +716,12 @@ export const receiveTransferShipment = async (
     totalReceivedUnits,
     receivedBy,
     receivedAt: now,
+    fxRateUsed: Number(destCfg.fxRateFromAed) || 1,
+    freightCostLocal: freightLocal,
     customsDutyLocal: Number(customsDutyLocal) || 0,
     localLogisticsLocal: Number(localLogisticsLocal) || 0,
+    totalSharedOverheadLocal: Math.round(totalSharedOverheadLocal * 100) / 100,
+    overheadPerUnitLocal: Math.round(overheadPerUnitLocal * 100) / 100,
     destinationCurrency: destCfg.currency,
     receiveNotes: String(receiveNotes || "").trim(),
     updatedAt: now,
@@ -734,6 +740,112 @@ export const receiveTransferShipment = async (
       { field: "Destination Stock Added", before: target.destinationCountry, after: `+${totalReceivedUnits} pcs` },
       { field: "Customs & Clearance", before: "—", after: `${destCfg.currency} ${(Number(customsDutyLocal) + Number(localLogisticsLocal)).toLocaleString()}` },
     ],
+  });
+
+  return updated;
+};
+
+/**
+ * Update Freight, Customs Duty, Local Clearance & Retail Prices on an already-Received transfer
+ * so Admin can record/reconcile landed charges and sync updated landed cost to Stock Manager.
+ */
+export const updateReceivedTransferCharges = async (
+  transferId,
+  {
+    freightCostUsd,
+    customsDutyLocal = 0,
+    localLogisticsLocal = 0,
+    destinationConfig = null,
+    updatedBy = "Admin",
+  } = {}
+) => {
+  const all = await fetchTransfers();
+  const target = all.find((t) => t.transferId === transferId);
+  if (!target) throw new Error(`Transfer ${transferId} not found.`);
+  if (target.status !== "Received") {
+    throw new Error("Only Received transfers can have landed cost charges reconciled.");
+  }
+
+  const destCfg =
+    destinationConfig ||
+    DEFAULT_LOCATIONS.find((l) => l.code === target.destinationCountry) ||
+    DEFAULT_LOCATIONS[0];
+
+  const stockList = await fetchStock();
+  const stockMap = new Map(
+    stockList.map((s) => [String(s.sku || "").trim().toUpperCase(), s])
+  );
+
+  const nextFreightUsd =
+    freightCostUsd !== undefined
+      ? Math.max(0, Number(freightCostUsd) || 0)
+      : Number(target.freightCostUsd || 0);
+  const nextCustoms = Math.max(0, Number(customsDutyLocal) || 0);
+  const nextLogistics = Math.max(0, Number(localLogisticsLocal) || 0);
+  const fxRate = Number(target.fxRateUsed || destCfg.fxRateFromAed) || 1;
+
+  const totalUnits =
+    Number(target.totalReceivedUnits) ||
+    (target.items || []).reduce(
+      (s, i) => s + Number(i.receivedQty || i.dispatchedQty || i.requestedQty || 0),
+      0
+    );
+
+  const freightAed = nextFreightUsd * 3.6725;
+  const freightLocal = convertAedToLocalPrice(freightAed, destCfg, 0);
+  const totalSharedOverheadLocal = freightLocal + nextCustoms + nextLogistics;
+  const overheadPerUnitLocal =
+    totalUnits > 0 ? totalSharedOverheadLocal / totalUnits : 0;
+
+  const updatedItems = [];
+  for (const item of target.items || []) {
+    const stockDoc = stockMap.get(String(item.sku || "").trim().toUpperCase());
+    const canonicalSku = stockDoc?.sku || item.sku;
+    const baseCostAed = Number(item.unitCostAed || stockDoc?.costPrice || 0);
+    const baseCostLocal = baseCostAed > 0 ? baseCostAed * fxRate : 0;
+    const landedCostLocal =
+      Math.round((baseCostLocal + overheadPerUnitLocal) * 100) / 100;
+
+    if (stockDoc && landedCostLocal > 0) {
+      await updateLocationStock(canonicalSku, target.destinationCountry, {
+        costLocal: landedCostLocal,
+        skipAudit: true,
+      });
+    }
+
+    updatedItems.push({
+      ...item,
+      baseCostLocal: Math.round(baseCostLocal * 100) / 100,
+      overheadPerUnitLocal: Math.round(overheadPerUnitLocal * 100) / 100,
+      landedCostLocal,
+    });
+  }
+
+  const now = new Date().toISOString();
+  const updated = {
+    ...target,
+    items: updatedItems,
+    freightCostUsd: nextFreightUsd,
+    fxRateUsed: fxRate,
+    freightCostLocal: freightLocal,
+    customsDutyLocal: nextCustoms,
+    localLogisticsLocal: nextLogistics,
+    totalSharedOverheadLocal: Math.round(totalSharedOverheadLocal * 100) / 100,
+    overheadPerUnitLocal: Math.round(overheadPerUnitLocal * 100) / 100,
+    destinationCurrency: destCfg.currency,
+    updatedAt: now,
+    updatedBy,
+  };
+
+  await persistTransferRecord(updated);
+
+  logAuditEvent({
+    module: "stock",
+    action: "update",
+    severity: "info",
+    targetId: transferId,
+    targetLabel: `${transferId} (${target.sourceHub} → ${target.destinationCountry})`,
+    summary: `Updated landed cost charges on ${transferId} (Freight: USD ${nextFreightUsd} • Duty: ${destCfg.currency} ${nextCustoms.toLocaleString()} • Clearance: ${destCfg.currency} ${nextLogistics.toLocaleString()})`,
   });
 
   return updated;

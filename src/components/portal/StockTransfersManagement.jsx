@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   FiRepeat,
   FiPlus,
@@ -10,10 +10,13 @@ import {
   FiX,
   FiAlertCircle,
   FiArrowRight,
-  FiXCircle,
   FiTrash2,
   FiSend,
   FiDownload,
+  FiEye,
+  FiEdit2,
+  FiChevronLeft,
+  FiChevronRight,
 } from "react-icons/fi";
 import PortalKpiGrid from "./PortalKpiGrid";
 import CountryFlag from "../common/CountryFlag";
@@ -28,6 +31,7 @@ import {
   rejectTransferRequest,
   dispatchTransferShipment,
   receiveTransferShipment,
+  updateReceivedTransferCharges,
   cancelTransferRequest,
 } from "../../services/transferService";
 import { convertAedToLocalPrice } from "../../config/locationsConfig";
@@ -110,6 +114,138 @@ const StockTransfersManagement = ({
   const [applyPriceUpdates, setApplyPriceUpdates] = useState(true);
   const [receiveNotes, setReceiveNotes] = useState("");
   const [receiveDraftLines, setReceiveDraftLines] = useState([]);
+
+  // Right-Side Transfer Detail & Landed Cost Drawer State + Pagination
+  const [viewingTransferId, setViewingTransferId] = useState(null);
+  const [drawerSkuSearch, setDrawerSkuSearch] = useState("");
+  const [editingCharges, setEditingCharges] = useState(false);
+  const [editFreightUsd, setEditFreightUsd] = useState("0");
+  const [editCustomsLocal, setEditCustomsLocal] = useState("0");
+  const [editLogisticsLocal, setEditLogisticsLocal] = useState("0");
+
+  const pageSize = 15;
+  const pageFilterKey = `${activePortalLocation}|${statusFilter}|${search}`;
+  const [pageState, setPageState] = useState({ key: pageFilterKey, page: 1 });
+  const currentPage = pageState.key === pageFilterKey ? pageState.page : 1;
+  const setCurrentPage = (p) => setPageState({ key: pageFilterKey, page: p });
+
+  const viewingTransfer = useMemo(
+    () =>
+      (transfers || []).find((t) => t.transferId === viewingTransferId) || null,
+    [transfers, viewingTransferId]
+  );
+
+  const openTransferDrawer = (trf) => {
+    setViewingTransferId(trf.transferId);
+    setDrawerSkuSearch("");
+    setEditingCharges(false);
+    setEditFreightUsd(String(Number(trf.freightCostUsd || 0)));
+    setEditCustomsLocal(String(Number(trf.customsDutyLocal || 0)));
+    setEditLogisticsLocal(String(Number(trf.localLogisticsLocal || 0)));
+  };
+
+  useEffect(() => {
+    if (!viewingTransferId) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setViewingTransferId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [viewingTransferId]);
+
+  const handleSaveLandedCharges = async (e) => {
+    e.preventDefault();
+    if (!viewingTransfer) return;
+    setActionError("");
+    setActionSuccess("");
+    setBusyId(viewingTransfer.transferId);
+    try {
+      const destCfg = getLocationByCode(viewingTransfer.destinationCountry);
+      await updateReceivedTransferCharges(viewingTransfer.transferId, {
+        freightCostUsd: Number(editFreightUsd) || 0,
+        customsDutyLocal: Number(editCustomsLocal) || 0,
+        localLogisticsLocal: Number(editLogisticsLocal) || 0,
+        destinationConfig: destCfg,
+        updatedBy: currentUser?.name || "Admin",
+      });
+      setEditingCharges(false);
+      setActionSuccess(
+        `Updated landed charges for ${viewingTransfer.transferId} and synced unit landed costs to [${destCfg.code}] Stock Manager.`
+      );
+      if (onTransfersUpdated) await onTransfersUpdated();
+    } catch (err) {
+      setActionError(err.message || "Could not update landed charges.");
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const handleExportTransferCsv = (trf) => {
+    if (!trf || !Array.isArray(trf.items) || trf.items.length === 0) return;
+    const srcLoc = getLocationByCode(trf.sourceHub);
+    const destLoc = getLocationByCode(trf.destinationCountry);
+    const fx = Number(trf.fxRateUsed || destLoc.fxRateFromAed) || 1;
+    const totalUnits =
+      Number(trf.totalReceivedUnits || trf.totalDispatchedUnits || trf.totalRequestedUnits) || 1;
+    const freightLocal =
+      Number(trf.freightCostLocal) ||
+      convertAedToLocalPrice((Number(trf.freightCostUsd) || 0) * 3.6725, destLoc, 0);
+    const totalOverhead =
+      freightLocal + (Number(trf.customsDutyLocal) || 0) + (Number(trf.localLogisticsLocal) || 0);
+    const overheadPerUnit = totalUnits > 0 ? totalOverhead / totalUnits : 0;
+
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const headers = [
+      "Transfer ID",
+      "Route",
+      "Status",
+      "SKU",
+      "Product Name",
+      "Requested Qty",
+      "Dispatched Qty",
+      "Received Qty",
+      `Hub Cost (${srcLoc.currency || "AED"})`,
+      `FX Base (${destLoc.currency})`,
+      `Charges / Unit (${destLoc.currency})`,
+      `Unit Landed Cost (${destLoc.currency})`,
+      `Dest Retail (${destLoc.currency})`,
+      `Unit Margin (${destLoc.currency})`,
+    ];
+    const rows = trf.items.map((item) => {
+      const hubCost = Number(item.unitCostAed || 0);
+      const baseLocal = Math.round(hubCost * fx * 100) / 100;
+      const landed =
+        Number(item.landedCostLocal) > 0
+          ? Number(item.landedCostLocal)
+          : Math.round((baseLocal + overheadPerUnit) * 100) / 100;
+      const retail = Number(item.appliedPriceLocal || item.targetPriceLocal || 0);
+      const margin = retail > 0 && landed > 0 ? Math.round((retail - landed) * 100) / 100 : "";
+      return [
+        trf.transferId,
+        `${trf.sourceHub} -> ${trf.destinationCountry}`,
+        trf.status,
+        item.sku,
+        item.name,
+        Number(item.requestedQty || 0),
+        Number(item.dispatchedQty || 0),
+        Number(item.receivedQty || 0),
+        hubCost,
+        baseLocal,
+        Math.round(overheadPerUnit * 100) / 100,
+        landed,
+        retail || "",
+        margin,
+      ];
+    });
+    const csv = [headers, ...rows].map((r) => r.map(esc).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${trf.transferId}-landed-breakdown.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const locationOptions = useMemo(
     () => allLocations.filter((l) => l.isActive !== false),
@@ -534,242 +670,289 @@ const StockTransfersManagement = ({
             <FiPlus /> Create First Transfer Request
           </button>
         </div>
-      ) : (
-        <div className="space-y-3">
-          {scopedTransfers.map((trf) => {
-            const srcLoc = getLocationByCode(trf.sourceHub);
-            const destLoc = getLocationByCode(trf.destinationCountry);
-            const badgeCls =
-              STATUS_BADGES[trf.status] || STATUS_BADGES["Pending Approval"];
-            const isBusy = busyId === trf.transferId;
+      ) : (() => {
+        const totalPages = Math.max(1, Math.ceil(scopedTransfers.length / pageSize));
+        const safePage = Math.min(currentPage, totalPages);
+        const pageSlice = scopedTransfers.slice(
+          (safePage - 1) * pageSize,
+          safePage * pageSize
+        );
 
-            return (
-              <div
-                key={trf.transferId}
-                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5 shadow-2xs"
-              >
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="font-mono font-black text-sm text-slate-900 dark:text-white">
-                      {trf.transferId}
-                    </span>
+        return (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50/90 dark:bg-slate-800/70 border-b border-slate-200/80 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-[10.5px] font-bold uppercase tracking-wider">
+                    <th className="py-3.5 px-4">Transfer # &amp; Date</th>
+                    <th className="py-3.5 px-3">Route</th>
+                    <th className="py-3.5 px-3">SKUs &amp; Carrier</th>
+                    <th className="py-3.5 px-3 text-center">Units</th>
+                    <th className="py-3.5 px-3 text-right">Added Charges</th>
+                    <th className="py-3.5 px-3 text-center">Status</th>
+                    <th className="py-3.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-slate-700 dark:text-slate-300 font-medium">
+                  {pageSlice.map((trf) => {
+                    const destLoc = getLocationByCode(trf.destinationCountry);
+                    const badgeCls =
+                      STATUS_BADGES[trf.status] || STATUS_BADGES["Pending Approval"];
+                    const isBusy = busyId === trf.transferId;
+                    const isViewing = viewingTransferId === trf.transferId;
+                    const itemsCount = (trf.items || []).length || Number(trf.skuCount || 0);
+                    const firstItem = trf.items?.[0];
 
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200">
-                      <span className="inline-flex items-center gap-1">
-                        <CountryFlag code={trf.sourceHub} size="xs" />
-                        <span>{trf.sourceHub}</span>
-                      </span>
-                      <FiArrowRight className="text-sky-600" />
-                      <span className="inline-flex items-center gap-1">
-                        <CountryFlag code={trf.destinationCountry} size="xs" />
-                        <span>
-                          {trf.destinationCountry} ({destLoc.currency})
-                        </span>
-                      </span>
-                    </div>
+                    const totalUnits =
+                      trf.status === "Received"
+                        ? Number(trf.totalReceivedUnits || trf.totalDispatchedUnits || trf.totalRequestedUnits || 0)
+                        : trf.status === "In Transit"
+                        ? Number(trf.totalDispatchedUnits || trf.totalRequestedUnits || 0)
+                        : Number(trf.totalRequestedUnits || 0);
 
-                    <span
-                      className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border ${badgeCls}`}
-                    >
-                      {trf.status}
-                    </span>
+                    const freightLocal =
+                      Number(trf.freightCostLocal) ||
+                      convertAedToLocalPrice(
+                        (Number(trf.freightCostUsd) || 0) * 3.6725,
+                        destLoc,
+                        0
+                      );
+                    const totalAddedLocal =
+                      freightLocal +
+                      (Number(trf.customsDutyLocal) || 0) +
+                      (Number(trf.localLogisticsLocal) || 0);
 
-                    {trf.recoveredFromAudit && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700">
-                        Recovered from Audit Trail
-                      </span>
-                    )}
+                    const formattedDate = new Date(trf.createdAt).toLocaleDateString(
+                      "en-US",
+                      { year: "numeric", month: "short", day: "numeric" }
+                    );
 
-                    {trf.priority === "Urgent" && (
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
-                        Urgent Air Cargo
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    {trf.status === "Pending Approval" && canApproveOrDispatch(trf) && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleApprove(trf)}
-                          className="px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold transition cursor-pointer disabled:opacity-50"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => setDispatchingTransfer(trf)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition cursor-pointer disabled:opacity-50"
-                        >
-                          <FiSend className="text-xs" /> Approve &amp; Dispatch
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleReject(trf)}
-                          className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold transition cursor-pointer disabled:opacity-50"
-                        >
-                          Reject
-                        </button>
-                      </>
-                    )}
-
-                    {trf.status === "Approved" && canApproveOrDispatch(trf) && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setDispatchingTransfer(trf)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold transition cursor-pointer disabled:opacity-50"
+                    return (
+                      <tr
+                        key={trf.transferId}
+                        onClick={() => openTransferDrawer(trf)}
+                        className={`cursor-pointer transition-colors ${
+                          isViewing
+                            ? "bg-sky-50/70 dark:bg-sky-500/10"
+                            : "hover:bg-slate-50/80 dark:hover:bg-slate-800/60"
+                        }`}
                       >
-                        <FiTruck className="text-xs" /> Dispatch Shipment (AWB)
-                      </button>
-                    )}
-
-                    {trf.status === "In Transit" && canReceive(trf) && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => openReceiveModal(trf)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold transition cursor-pointer disabled:opacity-50"
-                      >
-                        <FiDownload className="text-xs" /> Receive &amp; Push Live ({destLoc.code})
-                      </button>
-                    )}
-
-                    {isAdmin && ["Pending Approval", "Approved", "In Transit"].includes(trf.status) && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleCancel(trf)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 font-semibold transition cursor-pointer"
-                      >
-                        <FiXCircle className="text-xs" /> Cancel
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Items table (or compact audit-recovered unit summary) */}
-                {(trf.items || []).length === 0 ? (
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="flex flex-wrap items-center gap-4 font-mono">
-                      <span>
-                        Requested:{" "}
-                        <strong className="text-slate-900 dark:text-white">
-                          {Number(trf.totalRequestedUnits || 0).toLocaleString()} pcs
-                        </strong>
-                      </span>
-                      <span>
-                        Dispatched:{" "}
-                        <strong className="text-indigo-700 dark:text-indigo-400">
-                          {Number(trf.totalDispatchedUnits || 0).toLocaleString()} pcs
-                        </strong>
-                      </span>
-                      <span>
-                        Received:{" "}
-                        <strong className="text-emerald-700 dark:text-emerald-400">
-                          {Number(trf.totalReceivedUnits || 0).toLocaleString()} pcs
-                        </strong>
-                      </span>
-                    </div>
-                    {trf.skuCount > 0 && (
-                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        {trf.skuCount} SKU{trf.skuCount === 1 ? "" : "s"} transferred
-                      </span>
-                    )}
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="text-[10.5px] uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800">
-                          <th className="py-1.5 text-left font-bold">SKU / Product</th>
-                          <th className="py-1.5 text-right font-bold">Requested</th>
-                          <th className="py-1.5 text-right font-bold">Dispatched</th>
-                          <th className="py-1.5 text-right font-bold">Received</th>
-                          <th className="py-1.5 text-right font-bold">
-                            Hub Cost ({srcLoc.currency || "AED"})
-                          </th>
-                          <th className="py-1.5 text-right font-bold">
-                            Dest Retail ({destLoc.currency})
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                        {(trf.items || []).map((item) => (
-                          <tr key={item.sku}>
-                            <td className="py-2 pr-3">
-                              <p className="font-bold text-slate-900 dark:text-white">
-                                {item.name}
-                              </p>
-                              <span className="font-mono text-[10.5px] text-slate-400">
-                                {item.sku}
+                        {/* 1. Transfer # & Date */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-black text-slate-900 dark:text-white">
+                              {trf.transferId}
+                            </span>
+                            {trf.priority === "Urgent" && (
+                              <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-rose-100 text-rose-700">
+                                Urgent
                               </span>
-                            </td>
-                            <td className="py-2 text-right font-mono font-bold text-slate-700 dark:text-slate-300">
-                              {Number(item.requestedQty || 0).toLocaleString()}
-                            </td>
-                            <td className="py-2 text-right font-mono font-bold text-indigo-700 dark:text-indigo-400">
-                              {item.dispatchedQty
-                                ? Number(item.dispatchedQty).toLocaleString()
-                                : "—"}
-                            </td>
-                            <td className="py-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                              {item.receivedQty
-                                ? Number(item.receivedQty).toLocaleString()
-                                : "—"}
-                            </td>
-                            <td className="py-2 text-right font-mono text-slate-600 dark:text-slate-400">
-                              {item.unitCostAed > 0
-                                ? `${srcLoc.currencySymbol || "AED"} ${Number(
-                                    item.unitCostAed
-                                  ).toLocaleString()}`
-                                : "—"}
-                            </td>
-                            <td className="py-2 text-right font-mono font-bold text-slate-900 dark:text-white">
-                              {item.appliedPriceLocal > 0
-                                ? `${destLoc.currencySymbol} ${Number(
-                                    item.appliedPriceLocal
-                                  ).toLocaleString()}`
-                                : "Auto FX"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                            )}
+                          </div>
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 block mt-0.5">
+                            {formattedDate} · {trf.requestedBy || "Admin"}
+                          </span>
+                        </td>
 
-                {/* Metadata Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span>
-                      Requested by <strong className="text-slate-700 dark:text-slate-200">{trf.requestedBy}</strong> ·{" "}
-                      {new Date(trf.createdAt).toLocaleString()}
-                    </span>
-                    {trf.carrier && (
-                      <span>
-                        Carrier: <strong className="text-slate-700 dark:text-slate-200">{trf.carrier}</strong>
-                      </span>
-                    )}
-                    {trf.trackingNumber && (
-                      <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">
-                        AWB: {trf.trackingNumber}
-                      </span>
-                    )}
-                  </div>
-                  {trf.notes && (
-                    <span className="italic text-slate-500">Note: {trf.notes}</span>
-                  )}
+                        {/* 2. Route */}
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200">
+                            <CountryFlag code={trf.sourceHub} size="xs" />
+                            <span>{trf.sourceHub}</span>
+                            <FiArrowRight className="text-sky-600 text-[11px]" />
+                            <CountryFlag code={trf.destinationCountry} size="xs" />
+                            <span>
+                              {trf.destinationCountry} ({destLoc.currency})
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* 3. SKUs & Carrier */}
+                        <td className="py-3.5 px-3">
+                          {firstItem ? (
+                            <div className="max-w-[230px]">
+                              <span className="font-bold text-slate-900 dark:text-white block truncate">
+                                {firstItem.name}
+                              </span>
+                              <div className="flex items-center gap-2 text-[10.5px] mt-0.5">
+                                {itemsCount > 1 ? (
+                                  <span className="text-sky-600 dark:text-sky-400 font-bold">
+                                    +{itemsCount - 1} more SKU{itemsCount - 1 === 1 ? "" : "s"}
+                                  </span>
+                                ) : (
+                                  <span className="font-mono text-slate-400">
+                                    {firstItem.sku}
+                                  </span>
+                                )}
+                                {trf.carrier && (
+                                  <span className="text-slate-400 truncate">
+                                    · {trf.carrier}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="font-semibold text-slate-600 dark:text-slate-300 block">
+                                {itemsCount > 0
+                                  ? `${itemsCount} SKU${itemsCount === 1 ? "" : "s"} (Summary)`
+                                  : "Audit Summary"}
+                              </span>
+                              {trf.carrier && (
+                                <span className="text-[10.5px] text-slate-400 block">
+                                  {trf.carrier}
+                                  {trf.trackingNumber ? ` · ${trf.trackingNumber}` : ""}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* 4. Units */}
+                        <td className="py-3.5 px-3 text-center font-mono whitespace-nowrap">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-black bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200/80 dark:border-slate-700">
+                            {totalUnits.toLocaleString()} pcs
+                          </span>
+                        </td>
+
+                        {/* 5. Added Charges (Freight + Customs + Clearance) */}
+                        <td className="py-3.5 px-3 text-right font-mono whitespace-nowrap">
+                          {totalAddedLocal > 0 ? (
+                            <div>
+                              <span className="font-bold text-amber-700 dark:text-amber-300 block">
+                                +{destLoc.currencySymbol}{" "}
+                                {Math.round(totalAddedLocal).toLocaleString()}
+                              </span>
+                              {totalUnits > 0 && (
+                                <span className="text-[10px] text-slate-400 block">
+                                  +{destLoc.currencySymbol}{" "}
+                                  {(totalAddedLocal / totalUnits).toFixed(
+                                    destLoc.decimals === 0 ? 1 : 2
+                                  )}
+                                  /pc
+                                </span>
+                              )}
+                            </div>
+                          ) : trf.status === "Received" ? (
+                            <span className="text-[11px] text-slate-400 font-sans">
+                              0 added
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 font-sans">
+                              —
+                            </span>
+                          )}
+                        </td>
+
+                        {/* 6. Status */}
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                          <span
+                            className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border ${badgeCls}`}
+                          >
+                            {trf.status}
+                          </span>
+                        </td>
+
+                        {/* 7. Contextual Stage Action + View Drawer */}
+                        <td
+                          className="py-3.5 px-4 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {trf.status === "Pending Approval" &&
+                              canApproveOrDispatch(trf) && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setDispatchingTransfer(trf)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                                >
+                                  Dispatch
+                                </button>
+                              )}
+
+                            {trf.status === "Approved" && canApproveOrDispatch(trf) && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setDispatchingTransfer(trf)}
+                                className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                              >
+                                Dispatch
+                              </button>
+                            )}
+
+                            {trf.status === "In Transit" && canReceive(trf) && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openReceiveModal(trf)}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                              >
+                                Receive
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => openTransferDrawer(trf)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-500/15 text-slate-700 dark:text-slate-200 hover:text-sky-700 dark:hover:text-sky-300 text-[11px] font-bold transition cursor-pointer"
+                              title="Open Transfer & Landed Cost Drawer"
+                            >
+                              <FiEye className="text-xs" />
+                              <span className="hidden xl:inline">Details</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination Footer (Scales cleanly to 100+ transfer entries) */}
+            {totalPages > 1 && (
+              <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  Showing{" "}
+                  <strong className="text-slate-900 dark:text-white font-mono">
+                    {(safePage - 1) * pageSize + 1}–
+                    {Math.min(safePage * pageSize, scopedTransfers.length)}
+                  </strong>{" "}
+                  of{" "}
+                  <strong className="text-slate-900 dark:text-white font-mono">
+                    {scopedTransfers.length}
+                  </strong>{" "}
+                  transfers
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage === 1}
+                    onClick={() => setCurrentPage(safePage - 1)}
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    <FiChevronLeft />
+                  </button>
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200 px-2">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage === totalPages}
+                    onClick={() => setCurrentPage(safePage + 1)}
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    <FiChevronRight />
+                  </button>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
 
       {/* ===================================================================== */}
       {/* MODAL 1: CREATE INTER-HUB STOCK REQUISITION                           */}
@@ -1331,6 +1514,687 @@ const StockTransfersManagement = ({
           </div>
         );
       })()}
+
+      {/* ===================================================================== */}
+      {/* RIGHT-SIDE TRANSFER DETAILS, LANDED COST & RETAIL CALCULATION DRAWER  */}
+      {/* ===================================================================== */}
+      {viewingTransfer &&
+        (() => {
+          const srcLoc = getLocationByCode(viewingTransfer.sourceHub);
+          const destLoc = getLocationByCode(viewingTransfer.destinationCountry);
+          const badgeCls =
+            STATUS_BADGES[viewingTransfer.status] || STATUS_BADGES["Pending Approval"];
+          const isBusy = busyId === viewingTransfer.transferId;
+          const allItems = viewingTransfer.items || [];
+          const q = drawerSkuSearch.trim().toLowerCase();
+          const visibleItems = q
+            ? allItems.filter(
+                (i) =>
+                  (i.name || "").toLowerCase().includes(q) ||
+                  (i.sku || "").toLowerCase().includes(q)
+              )
+            : allItems;
+
+          const fxRate =
+            Number(viewingTransfer.fxRateUsed || destLoc.fxRateFromAed) || 1;
+          const freightUsd = Number(viewingTransfer.freightCostUsd || 0);
+          const freightLocal =
+            Number(viewingTransfer.freightCostLocal) ||
+            convertAedToLocalPrice(freightUsd * 3.6725, destLoc, 0);
+          const customsLocal = Number(viewingTransfer.customsDutyLocal || 0);
+          const clearanceLocal = Number(viewingTransfer.localLogisticsLocal || 0);
+          const totalAddedLocal = freightLocal + customsLocal + clearanceLocal;
+
+          const activeUnits =
+            viewingTransfer.status === "Received"
+              ? Number(
+                  viewingTransfer.totalReceivedUnits ||
+                    viewingTransfer.totalDispatchedUnits ||
+                    viewingTransfer.totalRequestedUnits ||
+                    0
+                )
+              : Number(
+                  viewingTransfer.totalDispatchedUnits ||
+                    viewingTransfer.totalRequestedUnits ||
+                    0
+                );
+
+          const overheadPerUnitLocal =
+            activeUnits > 0 ? totalAddedLocal / activeUnits : 0;
+
+          const totalHubCostAed = allItems.reduce((sum, it) => {
+            const qty = Number(
+              it.receivedQty || it.dispatchedQty || it.requestedQty || 0
+            );
+            return sum + Number(it.unitCostAed || 0) * qty;
+          }, 0);
+          const totalHubCostLocal = totalHubCostAed * fxRate;
+          const totalShipmentLandedLocal = totalHubCostLocal + totalAddedLocal;
+
+          const totalDestRetailLocal = allItems.reduce((sum, it) => {
+            const qty = Number(
+              it.receivedQty || it.dispatchedQty || it.requestedQty || 0
+            );
+            const retail = Number(it.appliedPriceLocal || it.targetPriceLocal || 0);
+            return retail > 0 ? sum + retail * qty : sum;
+          }, 0);
+
+          const sym = destLoc.currencySymbol || destLoc.currency;
+          const srcSym = srcLoc.currencySymbol || "AED";
+
+          return (
+            <div className="fixed inset-0 z-50 flex justify-end text-left">
+              <div
+                onClick={() => setViewingTransferId(null)}
+                className="fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
+              />
+
+              <aside
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Stock Transfer ${viewingTransfer.transferId}`}
+                className="relative z-10 w-full sm:w-[700px] lg:w-[880px] h-dvh bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+              >
+                {/* Sticky Drawer Header */}
+                <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 shrink-0">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                      <span
+                        className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${badgeCls}`}
+                      >
+                        {viewingTransfer.status}
+                      </span>
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+                        <CountryFlag code={viewingTransfer.sourceHub} size="xs" />
+                        <span>{viewingTransfer.sourceHub}</span>
+                        <FiArrowRight className="text-sky-600 text-[10px]" />
+                        <CountryFlag code={viewingTransfer.destinationCountry} size="xs" />
+                        <span>
+                          {viewingTransfer.destinationCountry} ({destLoc.currency})
+                        </span>
+                      </div>
+                      {viewingTransfer.priority === "Urgent" && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">
+                          Urgent Air Cargo
+                        </span>
+                      )}
+                      {viewingTransfer.recoveredFromAudit && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">
+                          Audit Recovered
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-lg sm:text-xl font-black font-mono text-slate-900 dark:text-white">
+                      {viewingTransfer.transferId}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Requested by <strong>{viewingTransfer.requestedBy || "Admin"}</strong> ·{" "}
+                      {new Date(viewingTransfer.createdAt).toLocaleString()}
+                      {viewingTransfer.carrier
+                        ? ` · ${viewingTransfer.carrier}${
+                            viewingTransfer.trackingNumber
+                              ? ` (AWB: ${viewingTransfer.trackingNumber})`
+                              : ""
+                          }`
+                        : ""}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {allItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleExportTransferCsv(viewingTransfer)}
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer"
+                        title="Export Landed Cost & Retail Breakdown CSV"
+                      >
+                        <FiDownload className="text-xs" />
+                        <span className="hidden sm:inline">Export CSV</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setViewingTransferId(null)}
+                      className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+                    >
+                      <FiX className="text-lg" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Scrollable Drawer Body */}
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 text-xs">
+                  {/* 1. LANDED COST & DESTINATION RETAIL PRICE WATERFALL */}
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                          Hub Cost → Landed Charges → {destLoc.shortName} Retail Breakdown
+                        </h4>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          FX Rate Applied:{" "}
+                          <strong className="font-mono text-slate-800 dark:text-slate-200">
+                            1 {srcLoc.currency || "AED"} = {fxRate} {destLoc.currency}
+                          </strong>{" "}
+                          · Shared across{" "}
+                          <strong className="font-mono text-slate-800 dark:text-slate-200">
+                            {activeUnits.toLocaleString()} pcs
+                          </strong>
+                        </p>
+                      </div>
+
+                      {viewingTransfer.status === "Received" &&
+                        (isAdmin || canReceive(viewingTransfer)) && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingCharges((prev) => !prev)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-sky-50 border border-slate-200 dark:border-slate-700 text-sky-700 dark:text-sky-300 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            <FiEdit2 className="text-xs" />
+                            <span>
+                              {editingCharges
+                                ? "Cancel Edit"
+                                : "Edit Freight / Duty Charges"}
+                            </span>
+                          </button>
+                        )}
+                    </div>
+
+                    {/* Optional Inline Editor to Record/Adjust Charges on Received Transfers */}
+                    {editingCharges && (
+                      <form
+                        onSubmit={handleSaveLandedCharges}
+                        className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-500/30 space-y-3"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                              Air / Sea Freight (USD)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={editFreightUsd}
+                              onChange={(e) => setEditFreightUsd(e.target.value)}
+                              className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                              Import Customs Duty ({destLoc.currency})
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={editCustomsLocal}
+                              onChange={(e) => setEditCustomsLocal(e.target.value)}
+                              className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                              Port Clearance &amp; Local Logistics ({destLoc.currency})
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={editLogisticsLocal}
+                              onChange={(e) => setEditLogisticsLocal(e.target.value)}
+                              className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono font-bold text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={isBusy}
+                            className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-extrabold text-xs cursor-pointer disabled:opacity-50"
+                          >
+                            {isBusy
+                              ? "Recalculating..."
+                              : "Save Charges & Recalculate Landed Costs"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {/* 4-Card Landed Charges Breakdown */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono">
+                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                        <span className="text-[10px] font-sans font-bold uppercase text-slate-400 block">
+                          1. Hub Goods Cost
+                        </span>
+                        <span className="text-sm font-black text-slate-900 dark:text-white block mt-1">
+                          {srcSym} {Math.round(totalHubCostAed).toLocaleString()}
+                        </span>
+                        <span className="text-[10.5px] text-slate-500 block mt-0.5">
+                          ≈ {sym} {Math.round(totalHubCostLocal).toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                        <span className="text-[10px] font-sans font-bold uppercase text-slate-400 block">
+                          2. Freight Charge
+                        </span>
+                        <span className="text-sm font-black text-slate-900 dark:text-white block mt-1">
+                          USD {freightUsd.toLocaleString()}
+                        </span>
+                        <span className="text-[10.5px] text-amber-700 dark:text-amber-400 font-bold block mt-0.5">
+                          +{sym} {Math.round(freightLocal).toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                        <span className="text-[10px] font-sans font-bold uppercase text-slate-400 block">
+                          3. Duty &amp; Clearance
+                        </span>
+                        <span className="text-sm font-black text-amber-700 dark:text-amber-400 block mt-1">
+                          +{sym} {Math.round(customsLocal + clearanceLocal).toLocaleString()}
+                        </span>
+                        <span className="text-[10px] font-sans text-slate-500 block mt-0.5 truncate">
+                          Duty {Math.round(customsLocal).toLocaleString()} · Log{" "}
+                          {Math.round(clearanceLocal).toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-sky-50/90 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/25">
+                        <span className="text-[10px] font-sans font-extrabold uppercase text-sky-800 dark:text-sky-300 block">
+                          4. Added / Unit
+                        </span>
+                        <span className="text-sm font-black text-sky-900 dark:text-white block mt-1">
+                          +{sym}{" "}
+                          {overheadPerUnitLocal.toFixed(
+                            destLoc.decimals === 0 ? 1 : 2
+                          )}{" "}
+                          / pc
+                        </span>
+                        <span className="text-[10px] font-sans text-sky-700 dark:text-sky-300 block mt-0.5">
+                          Total Extra: {sym} {Math.round(totalAddedLocal).toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Clear Formula Callout */}
+                    <div className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                      <strong className="text-slate-900 dark:text-white">
+                        Price Calculation:
+                      </strong>{" "}
+                      <span className="font-mono">
+                        Unit Landed ({destLoc.currency}) = (Hub Cost {srcSym} × {fxRate}) +{" "}
+                        {sym}{" "}
+                        {overheadPerUnitLocal.toFixed(destLoc.decimals === 0 ? 1 : 2)}{" "}
+                        charges/pc
+                      </span>{" "}
+                      → compared directly against{" "}
+                      <strong className="text-emerald-700 dark:text-emerald-400">
+                        {destLoc.shortName} Dest Retail
+                      </strong>{" "}
+                      below.
+                    </div>
+                  </div>
+
+                  {/* 2. PER-SKU TRANSFER & LANDED PRICING TABLE */}
+                  <div className="space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                        Transferred SKUs &amp; Unit Margin Breakdown ({allItems.length})
+                      </h4>
+
+                      {allItems.length > 4 && (
+                        <div className="relative w-full sm:w-64">
+                          <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
+                          <input
+                            type="text"
+                            placeholder="Filter SKU or product..."
+                            value={drawerSkuSearch}
+                            onChange={(e) => setDrawerSkuSearch(e.target.value)}
+                            className="w-full h-8 pl-8 pr-7 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg outline-none focus:border-sky-600"
+                          />
+                          {drawerSkuSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setDrawerSkuSearch("")}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 cursor-pointer"
+                            >
+                              <FiX className="text-xs" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {allItems.length === 0 ? (
+                      <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 space-y-1.5">
+                        <p className="font-bold text-slate-900 dark:text-white">
+                          Historical Transfer Summary (Audit Trail)
+                        </p>
+                        <p className="text-[11.5px]">
+                          Requested:{" "}
+                          <strong>
+                            {Number(viewingTransfer.totalRequestedUnits || 0).toLocaleString()} pcs
+                          </strong>{" "}
+                          · Dispatched:{" "}
+                          <strong>
+                            {Number(viewingTransfer.totalDispatchedUnits || 0).toLocaleString()} pcs
+                          </strong>{" "}
+                          · Received:{" "}
+                          <strong>
+                            {Number(viewingTransfer.totalReceivedUnits || 0).toLocaleString()} pcs
+                          </strong>
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                <th className="py-2.5 px-3 text-left">SKU / Product</th>
+                                <th className="py-2.5 px-2 text-center">Req / Recv</th>
+                                <th className="py-2.5 px-2 text-right">
+                                  Hub Cost ({srcSym})
+                                </th>
+                                <th className="py-2.5 px-2 text-right">
+                                  + Charges ({sym})
+                                </th>
+                                <th className="py-2.5 px-2 text-right">
+                                  = Landed ({sym})
+                                </th>
+                                <th className="py-2.5 px-3 text-right">
+                                  Dest Retail &amp; Margin
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                              {visibleItems.map((item, idx) => {
+                                const hubAed = Number(item.unitCostAed || 0);
+                                const fxBaseLocal = hubAed * fxRate;
+                                const unitOverhead =
+                                  item.overheadPerUnitLocal !== undefined
+                                    ? Number(item.overheadPerUnitLocal)
+                                    : overheadPerUnitLocal;
+                                const unitLanded =
+                                  Number(item.landedCostLocal) > 0
+                                    ? Number(item.landedCostLocal)
+                                    : Math.round((fxBaseLocal + unitOverhead) * 100) /
+                                      100;
+
+                                const liveStockDoc = (globalStock || []).find(
+                                  (s) =>
+                                    String(s.sku || "").toUpperCase() ===
+                                    String(item.sku || "").toUpperCase()
+                                );
+                                const liveDestPrice = liveStockDoc
+                                  ? getLocationStockEntry(
+                                      liveStockDoc,
+                                      viewingTransfer.destinationCountry
+                                    ).priceLocal
+                                  : 0;
+                                const destRetail =
+                                  Number(item.appliedPriceLocal) > 0
+                                    ? Number(item.appliedPriceLocal)
+                                    : liveDestPrice > 0
+                                    ? liveDestPrice
+                                    : Number(item.targetPriceLocal || 0);
+
+                                const unitMargin =
+                                  destRetail > 0 && unitLanded > 0
+                                    ? destRetail - unitLanded
+                                    : null;
+                                const marginPct =
+                                  unitMargin !== null && destRetail > 0
+                                    ? Math.round((unitMargin / destRetail) * 100)
+                                    : null;
+
+                                return (
+                                  <tr
+                                    key={`${item.sku}-${idx}`}
+                                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                                  >
+                                    <td className="py-3 px-3 font-sans">
+                                      <div className="flex items-start gap-2.5 min-w-[200px]">
+                                        <img
+                                          src={item.image || liveStockDoc?.image || "/logo.png"}
+                                          alt={item.name}
+                                          className="w-9 h-9 rounded-lg object-contain bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0"
+                                          onError={(e) => {
+                                            e.currentTarget.src = "/logo.png";
+                                          }}
+                                        />
+                                        <div className="min-w-0">
+                                          <p className="font-bold text-slate-900 dark:text-white leading-snug break-words">
+                                            {item.name}
+                                          </p>
+                                          <span className="font-mono text-[10px] text-slate-400 block mt-0.5">
+                                            {item.sku}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </td>
+
+                                    <td className="py-3 px-2 text-center whitespace-nowrap">
+                                      <span className="text-slate-600 dark:text-slate-300 font-bold">
+                                        {Number(item.requestedQty || 0).toLocaleString()}
+                                      </span>
+                                      <span className="text-slate-300 dark:text-slate-600 mx-1">
+                                        /
+                                      </span>
+                                      <span className="text-emerald-700 dark:text-emerald-400 font-black">
+                                        {item.receivedQty
+                                          ? Number(item.receivedQty).toLocaleString()
+                                          : item.dispatchedQty
+                                          ? Number(item.dispatchedQty).toLocaleString()
+                                          : "—"}
+                                      </span>
+                                    </td>
+
+                                    <td className="py-3 px-2 text-right whitespace-nowrap">
+                                      {hubAed > 0 ? (
+                                        <div>
+                                          <span className="font-bold text-slate-800 dark:text-slate-200 block">
+                                            {srcSym} {hubAed.toLocaleString()}
+                                          </span>
+                                          <span className="text-[10px] text-slate-400 block">
+                                            {sym} {Math.round(fxBaseLocal).toLocaleString()}
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        "—"
+                                      )}
+                                    </td>
+
+                                    <td className="py-3 px-2 text-right whitespace-nowrap text-amber-700 dark:text-amber-400 font-bold">
+                                      +{sym}{" "}
+                                      {unitOverhead.toFixed(
+                                        destLoc.decimals === 0 ? 1 : 2
+                                      )}
+                                    </td>
+
+                                    <td className="py-3 px-2 text-right whitespace-nowrap font-black text-sky-900 dark:text-sky-300">
+                                      {unitLanded > 0
+                                        ? `${sym} ${Math.round(unitLanded).toLocaleString()}`
+                                        : "—"}
+                                    </td>
+
+                                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                                      {destRetail > 0 ? (
+                                        <div>
+                                          <span className="font-black text-slate-900 dark:text-white block">
+                                            {sym} {destRetail.toLocaleString()}
+                                          </span>
+                                          {unitMargin !== null && (
+                                            <span
+                                              className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
+                                                unitMargin >= 0
+                                                  ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                                  : "bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                              }`}
+                                            >
+                                              {unitMargin >= 0 ? "+" : ""}
+                                              {sym} {Math.round(unitMargin).toLocaleString()}{" "}
+                                              ({marginPct}%)
+                                            </span>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="text-slate-400 font-sans text-[11px]">
+                                          Auto FX
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Notes & Audit Metadata */}
+                  {(viewingTransfer.notes ||
+                    viewingTransfer.dispatchNotes ||
+                    viewingTransfer.receiveNotes) && (
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-1 text-slate-600 dark:text-slate-300">
+                      {viewingTransfer.notes && (
+                        <p>
+                          <strong>Request Note:</strong> {viewingTransfer.notes}
+                        </p>
+                      )}
+                      {viewingTransfer.dispatchNotes && (
+                        <p>
+                          <strong>Dispatch Note:</strong> {viewingTransfer.dispatchNotes}
+                        </p>
+                      )}
+                      {viewingTransfer.receiveNotes && (
+                        <p>
+                          <strong>Receiving Note:</strong> {viewingTransfer.receiveNotes}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Sticky Drawer Footer */}
+                <div className="px-5 sm:px-6 py-4 bg-slate-50/95 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center gap-5 font-mono">
+                    <div>
+                      <span className="text-[10px] font-sans font-semibold text-slate-500 block">
+                        Total Landed Value
+                      </span>
+                      <span className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                        {sym} {Math.round(totalShipmentLandedLocal).toLocaleString()}
+                      </span>
+                    </div>
+                    {totalDestRetailLocal > 0 && (
+                      <>
+                        <div className="h-7 w-px bg-slate-200 dark:bg-slate-800" />
+                        <div>
+                          <span className="text-[10px] font-sans font-semibold text-slate-500 block">
+                            Dest Retail Value
+                          </span>
+                          <span className="text-sm sm:text-base font-black text-emerald-700 dark:text-emerald-400">
+                            {sym} {Math.round(totalDestRetailLocal).toLocaleString()}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+                    {viewingTransfer.status === "Pending Approval" &&
+                      canApproveOrDispatch(viewingTransfer) && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleApprove(viewingTransfer)}
+                            className="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setViewingTransferId(null);
+                              setDispatchingTransfer(viewingTransfer);
+                            }}
+                            className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
+                          >
+                            <FiSend className="text-xs" /> Dispatch
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleReject(viewingTransfer)}
+                            className="px-3 py-2 rounded-xl bg-rose-50 text-rose-700 font-bold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+
+                    {viewingTransfer.status === "Approved" &&
+                      canApproveOrDispatch(viewingTransfer) && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setViewingTransferId(null);
+                            setDispatchingTransfer(viewingTransfer);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold cursor-pointer"
+                        >
+                          <FiTruck className="text-xs" /> Dispatch Shipment
+                        </button>
+                      )}
+
+                    {viewingTransfer.status === "In Transit" &&
+                      canReceive(viewingTransfer) && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setViewingTransferId(null);
+                            openReceiveModal(viewingTransfer);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer"
+                        >
+                          <FiDownload className="text-xs" /> Receive &amp; Push Live
+                        </button>
+                      )}
+
+                    {isAdmin &&
+                      ["Pending Approval", "Approved", "In Transit"].includes(
+                        viewingTransfer.status
+                      ) && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleCancel(viewingTransfer)}
+                          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 font-semibold cursor-pointer"
+                        >
+                          Cancel Transfer
+                        </button>
+                      )}
+
+                    <button
+                      type="button"
+                      onClick={() => setViewingTransferId(null)}
+                      className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          );
+        })()}
     </div>
   );
 };

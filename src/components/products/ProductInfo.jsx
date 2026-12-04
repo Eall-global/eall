@@ -17,6 +17,8 @@ import {
   FiShield,
   FiCreditCard,
   FiZap,
+  FiGlobe,
+  FiAlertTriangle,
 } from "react-icons/fi";
 import { BsWhatsapp } from "react-icons/bs";
 import { useCart } from "../../context/CartContext";
@@ -29,6 +31,7 @@ import {
 } from "../../config/locationsConfig";
 import { AedSymbol, AedPrice } from "../common/AedSymbol";
 import { estimateCatalogRetailPrice } from "../../context/CatalogContext";
+import { isExportOnlyForCountry } from "../../utils/exportRestriction";
 
 const availabilityStyles = {
   "In Stock": {
@@ -68,6 +71,9 @@ const ProductInfo = ({
   const availability =
     availabilityStyles[rawAvail] || availabilityStyles["In Stock"];
   const isHubTransferOnly = rawAvail === "Hub Transfer Only";
+  const isUaeExportOnly =
+    Boolean(product.isUaeExportOnly) ||
+    isExportOnlyForCountry(product, activeCountry.code);
 
   // Price: prefer the active variant's live price → product-level livePrice → converted catalog MSRP
   const rawPrice =
@@ -166,11 +172,18 @@ const ProductInfo = ({
             {product.brand} Official
           </Link>
 
-          <span
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${availability.bg}`}
-          >
-            ● {availability.label}
-          </span>
+          {isUaeExportOnly ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold border bg-amber-50 border-amber-300 text-amber-900">
+              <FiGlobe className="text-amber-600" />
+              <span>UAE Export Only · 2G GSM</span>
+            </span>
+          ) : (
+            <span
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${availability.bg}`}
+            >
+              ● {availability.label}
+            </span>
+          )}
 
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold">
             <FiCheckCircle className="text-emerald-600" />{" "}
@@ -362,74 +375,126 @@ const ProductInfo = ({
           </div>
         )}
 
-        {/* PRIMARY & EXPRESS BUY CTAs */}
-        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-stretch gap-2.5">
-          {/* Quantity Stepper */}
-          <div className="flex items-center justify-between border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 w-26 shrink-0">
+        {/* PRIMARY & EXPRESS BUY CTAs (Or UAE 2G Export-Only Regulatory Flow) */}
+        {isUaeExportOnly ? (
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div className="rounded-xl bg-amber-50 border border-amber-200/90 p-3.5 text-xs text-amber-950 space-y-1.5">
+              <p className="font-extrabold flex items-center gap-1.5 text-amber-900">
+                <FiAlertTriangle className="text-amber-600 text-sm shrink-0" />
+                <span>For Re-Export Only — Not Permitted on UAE Local Networks</span>
+              </p>
+              <p className="text-[11.5px] text-amber-900/85 leading-relaxed">
+                2G GSM networks are decommissioned in the UAE (TDRA). This 2G feature phone does not operate on domestic UAE SIM cards (e&amp; / du) and is stocked in Dubai strictly for <strong>international re-export &amp; B2B wholesale</strong> (Africa, CIS &amp; Asia).
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-stretch gap-2.5">
+              <button
+                type="button"
+                onClick={() => onOpenRfq?.(`${rfqProductSummary} (Dubai Re-Export Order)`)}
+                className="flex-1 min-w-[180px] py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+              >
+                <FiGlobe className="text-sm" />
+                <span>Request Export / Wholesale Quote</span>
+              </button>
+
+              <a
+                href={`https://wa.me/971526073267?text=${encodeURIComponent(
+                  `Hi E-ALL Dubai Export Desk, I would like an export quote for ${rfqProductSummary} (SKU: ${
+                    selectedVariant?.sku || product.sku
+                  }).`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition inline-flex items-center justify-center gap-1.5 shadow-xs"
+              >
+                <BsWhatsapp className="text-sm" />
+                <span>Export Desk</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => toggleWishlist(product)}
+                className={`p-3 rounded-xl border transition cursor-pointer flex items-center justify-center shrink-0 ${
+                  wishlisted
+                    ? "bg-rose-50 border-rose-300 text-rose-600"
+                    : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+                }`}
+                title={wishlisted ? "Remove from wishlist" : "Add to wishlist"}
+              >
+                <FiHeart className={`text-lg ${wishlisted ? "fill-rose-600" : ""}`} />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-stretch gap-2.5">
+            {/* Quantity Stepper */}
+            <div className="flex items-center justify-between border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 w-26 shrink-0">
+              <button
+                type="button"
+                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <FiMinus className="text-xs" />
+              </button>
+              <span className="font-mono font-black text-xs text-slate-900">
+                {quantity}
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuantity((q) => q + 1)}
+                className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              >
+                <FiPlus className="text-xs" />
+              </button>
+            </div>
+
+            {/* Add to Cart Button */}
             <button
               type="button"
-              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              onClick={handleAddToCart}
+              className="flex-1 min-w-[140px] py-3 px-4 bg-sky-700 hover:bg-sky-800 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
             >
-              <FiMinus className="text-xs" />
+              {addedNotice ? (
+                <>
+                  <FiCheck className="text-sm text-emerald-300" />
+                  <span>Added to Cart!</span>
+                </>
+              ) : (
+                <>
+                  <FiShoppingCart className="text-sm" />
+                  <span>Add to Cart</span>
+                </>
+              )}
             </button>
-            <span className="font-mono font-black text-xs text-slate-900">
-              {quantity}
-            </span>
+
+            {/* Express Buy Now Button */}
             <button
               type="button"
-              onClick={() => setQuantity((q) => q + 1)}
-              className="p-1 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
+              onClick={handleBuyNow}
+              className="py-3 px-4 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
             >
-              <FiPlus className="text-xs" />
+              <FiZap className="text-amber-400 text-sm" />
+              <span>Buy Now</span>
+            </button>
+
+            {/* Wishlist Button */}
+            <button
+              type="button"
+              onClick={() => toggleWishlist(product)}
+              className={`p-3 rounded-xl border transition cursor-pointer flex items-center justify-center shrink-0 ${
+                wishlisted
+                  ? "bg-rose-50 border-rose-300 text-rose-600"
+                  : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+              }`}
+              title={wishlisted ? "Remove from wishlist" : "Add to wishlist"}
+            >
+              <FiHeart
+                className={`text-lg ${wishlisted ? "fill-rose-600" : ""}`}
+              />
             </button>
           </div>
-
-          {/* Add to Cart Button */}
-          <button
-            type="button"
-            onClick={handleAddToCart}
-            className="flex-1 min-w-[140px] py-3 px-4 bg-sky-700 hover:bg-sky-800 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
-          >
-            {addedNotice ? (
-              <>
-                <FiCheck className="text-sm text-emerald-300" />
-                <span>Added to Cart!</span>
-              </>
-            ) : (
-              <>
-                <FiShoppingCart className="text-sm" />
-                <span>Add to Cart</span>
-              </>
-            )}
-          </button>
-
-          {/* Express Buy Now Button */}
-          <button
-            type="button"
-            onClick={handleBuyNow}
-            className="py-3 px-4 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <FiZap className="text-amber-400 text-sm" />
-            <span>Buy Now</span>
-          </button>
-
-          {/* Wishlist Button */}
-          <button
-            type="button"
-            onClick={() => toggleWishlist(product)}
-            className={`p-3 rounded-xl border transition cursor-pointer flex items-center justify-center shrink-0 ${
-              wishlisted
-                ? "bg-rose-50 border-rose-300 text-rose-600"
-                : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
-            }`}
-            title={wishlisted ? "Remove from wishlist" : "Add to wishlist"}
-          >
-            <FiHeart
-              className={`text-lg ${wishlisted ? "fill-rose-600" : ""}`}
-            />
-          </button>
-        </div>
+        )}
       </div>
 
       {/* B2B WHOLESALE & MASTER CARTON VOLUME PRICING CARD */}

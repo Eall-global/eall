@@ -289,6 +289,8 @@ const mapDocToStockItem = (data) => {
     price,
     originalPrice,
     minAlert,
+    uaeExportOnly:
+      typeof data.uaeExportOnly === "boolean" ? data.uaeExportOnly : undefined,
     locations: normalizedLocations,
     updatedAt: data.updatedAt || data.updated_at || new Date().toISOString(),
   };
@@ -577,7 +579,20 @@ export const adjustStockDelta = async (sku, delta, locationCode = "AE") => {
  */
 export const updateProductDetails = async (
   sku,
-  { name, brand, category, price, quantity, costPrice, margin, originalPrice, minAlert, image, skipAudit = false }
+  {
+    name,
+    brand,
+    category,
+    price,
+    quantity,
+    costPrice,
+    margin,
+    originalPrice,
+    minAlert,
+    image,
+    uaeExportOnly,
+    skipAudit = false,
+  }
 ) => {
   const db = getFirebaseDb();
   const current = getLocalStock();
@@ -608,6 +623,9 @@ export const updateProductDetails = async (
       if (quantity !== undefined)
         updatePayload.quantity = Math.max(0, parseInt(quantity, 10) || 0);
       if (minAlert !== undefined) updatePayload.minAlert = Number(minAlert);
+      if (typeof uaeExportOnly === "boolean") {
+        updatePayload.uaeExportOnly = uaeExportOnly;
+      }
 
       // Keep locations.AE mirror synchronized with root AE fields
       const prevAe = getLocationStockEntry(previous, "AE");
@@ -660,6 +678,8 @@ export const updateProductDetails = async (
         originalPrice !== undefined ? Number(originalPrice) : item.originalPrice ?? 0,
       quantity: nextQty,
       minAlert: nextAlert,
+      uaeExportOnly:
+        typeof uaeExportOnly === "boolean" ? uaeExportOnly : item.uaeExportOnly,
       locations: {
         ...(item.locations || {}),
         AE: {
@@ -733,6 +753,7 @@ export const addCustomProduct = async ({
   price,
   originalPrice = 0,
   minAlert = 3,
+  uaeExportOnly,
 }) => {
   const cleanSku = sanitizeSkuId(sku);
   const qty = Math.max(0, Number(quantity) || 0);
@@ -757,6 +778,7 @@ export const addCustomProduct = async ({
     price: sPrice,
     originalPrice: Number.isFinite(Number(originalPrice)) ? Number(originalPrice) : 0,
     minAlert: safeAlert,
+    ...(typeof uaeExportOnly === "boolean" ? { uaeExportOnly } : {}),
     locations: {
       AE: {
         quantity: qty,

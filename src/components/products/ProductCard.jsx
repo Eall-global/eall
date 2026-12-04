@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { FiHeart, FiCheck, FiShield } from "react-icons/fi";
+import { FiHeart, FiCheck, FiShield, FiGlobe } from "react-icons/fi";
 import { MdOutlineAddShoppingCart } from "react-icons/md";
 import { useState, useMemo } from "react";
 import { getColorSwatch } from "../../utils/getColorSwatch";
@@ -10,6 +10,7 @@ import { DEFAULT_LOCATIONS, convertAedToLocalPrice } from "../../config/location
 import { AedPrice } from "../common/AedSymbol";
 import { buildVariantSku, getDefaultVariant, getActiveVariant } from "../../utils/productVariant";
 import { estimateCatalogRetailPrice } from "../../context/CatalogContext";
+import { isExportOnlyForCountry } from "../../utils/exportRestriction";
 
 // ⚡ Helper: Sanitize & format verbose raw specifications into compact, elegant micro-pills
 const formatShortSpec = (text) => {
@@ -110,6 +111,9 @@ const ProductCard = ({ product }) => {
     (product.storageOptions && product.storageOptions.length > 0) ||
     Boolean(product.storagePricing);
   const isFromPrice = product.startingFromPrice === true || hasStorageTiers;
+  const isUaeExportOnly =
+    Boolean(product.isUaeExportOnly) ||
+    isExportOnlyForCountry(product, activeCountry.code);
 
   const wishlisted = isWishlisted(product.slug || product.id);
 
@@ -214,9 +218,13 @@ const ProductCard = ({ product }) => {
             />
           </div>
 
-          {/* TOP-LEFT MERCHANDISING BADGE */}
+          {/* TOP-LEFT MERCHANDISING / REGULATORY BADGE */}
           <div className="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 flex flex-col gap-1 z-10">
-            {hasDiscount && discountPct > 0 ? (
+            {isUaeExportOnly ? (
+              <span className="bg-amber-600 text-white text-[9px] sm:text-[9.5px] font-extrabold px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg shadow-2xs leading-tight tracking-wide">
+                2G · EXPORT ONLY
+              </span>
+            ) : hasDiscount && discountPct > 0 ? (
               <span className="bg-emerald-600 text-white text-[9.5px] sm:text-[10px] font-extrabold px-1.5 sm:px-2 py-0.5 rounded-md sm:rounded-lg shadow-2xs leading-tight">
                 Save {discountPct}%
               </span>
@@ -359,9 +367,13 @@ const ProductCard = ({ product }) => {
                   />
                 )}
               </div>
-              {(activeCountry.paymentMethods?.includes("tabby") ||
-                activeCountry.paymentMethods?.includes("tamara")) &&
-              (product.basePriceAed || sellingPrice) >= 300 ? (
+              {isUaeExportOnly ? (
+                <p className="text-[9px] sm:text-[9.5px] text-amber-700 font-bold truncate mt-0.5">
+                  For Export Outside UAE
+                </p>
+              ) : (activeCountry.paymentMethods?.includes("tabby") ||
+                  activeCountry.paymentMethods?.includes("tamara")) &&
+                (product.basePriceAed || sellingPrice) >= 300 ? (
                 <p className="text-[9px] sm:text-[9.5px] text-slate-500 font-medium truncate mt-0.5">
                   4× {activeCountry.currencySymbol}{" "}
                   {Math.round(sellingPrice / 4).toLocaleString()} • 0%
@@ -373,29 +385,39 @@ const ProductCard = ({ product }) => {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={handleQuickAdd}
-              className={`h-8 w-8 sm:h-auto sm:w-auto sm:px-2.5 sm:py-2 rounded-lg sm:rounded-xl text-[11px] font-extrabold transition shadow-2xs cursor-pointer inline-flex items-center justify-center gap-1 shrink-0 ${
-                justAdded
-                  ? "bg-emerald-600 text-white"
-                  : "bg-slate-900 hover:bg-sky-700 text-white"
-              }`}
-              title="Add to Cart"
-              aria-label="Add to Cart"
-            >
-              {justAdded ? (
-                <>
-                  <FiCheck className="text-xs" />
-                  <span className="hidden sm:inline">Added</span>
-                </>
-              ) : (
-                <>
-                  <MdOutlineAddShoppingCart className="text-sm" />
-                  <span className="hidden sm:inline">Add</span>
-                </>
-              )}
-            </button>
+            {isUaeExportOnly ? (
+              <span
+                className="h-8 px-2 sm:h-auto sm:px-2.5 sm:py-2 rounded-lg sm:rounded-xl text-[10.5px] font-extrabold bg-amber-50 group-hover:bg-amber-600 text-amber-900 group-hover:text-white border border-amber-200 group-hover:border-amber-600 transition inline-flex items-center justify-center gap-1 shrink-0"
+                title="2G Export Only — Click to request export quote"
+              >
+                <FiGlobe className="text-xs shrink-0" />
+                <span className="hidden sm:inline">Export</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleQuickAdd}
+                className={`h-8 w-8 sm:h-auto sm:w-auto sm:px-2.5 sm:py-2 rounded-lg sm:rounded-xl text-[11px] font-extrabold transition shadow-2xs cursor-pointer inline-flex items-center justify-center gap-1 shrink-0 ${
+                  justAdded
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-900 hover:bg-sky-700 text-white"
+                }`}
+                title="Add to Cart"
+                aria-label="Add to Cart"
+              >
+                {justAdded ? (
+                  <>
+                    <FiCheck className="text-xs" />
+                    <span className="hidden sm:inline">Added</span>
+                  </>
+                ) : (
+                  <>
+                    <MdOutlineAddShoppingCart className="text-sm" />
+                    <span className="hidden sm:inline">Add</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </article>

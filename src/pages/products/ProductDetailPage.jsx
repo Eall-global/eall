@@ -6,6 +6,7 @@ import {
   FiShoppingCart,
   FiZap,
   FiCheck,
+  FiGlobe,
 } from "react-icons/fi";
 
 import Container from "../../components/common/Container";
@@ -30,11 +31,16 @@ import {
   estimateCatalogRetailPrice,
 } from "../../context/CatalogContext";
 import { useCart } from "../../context/CartContext";
+import { useCountryOptional } from "../../context/CountryContext";
+import { isExportOnlyForCountry } from "../../utils/exportRestriction";
 
 const ProductDetailPage = () => {
   const { slug } = useParams();
   const { getProductBySlug, products } = useCatalog();
   const { addToCart } = useCart();
+  const countryCtx = useCountryOptional();
+  const activeCountryCode = countryCtx?.activeCountry?.code || "AE";
+  const countryPath = countryCtx?.countryPath || ((p) => p);
   const navigate = useNavigate();
   const [stickyAdded, setStickyAdded] = useState(false);
 
@@ -134,8 +140,12 @@ const ProductDetailPage = () => {
       price: stickyPrice,
       openDrawer: false,
     });
-    navigate("/checkout");
+    navigate(countryPath("/checkout"));
   };
+
+  const isUaeExportOnly =
+    Boolean(product.isUaeExportOnly) ||
+    isExportOnlyForCountry(product, activeCountryCode);
 
   return (
     <Container>
@@ -248,35 +258,53 @@ const ProductDetailPage = () => {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleStickyAdd}
-            className={`px-3 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
-              stickyAdded
-                ? "bg-emerald-600 text-white"
-                : "bg-sky-700 hover:bg-sky-800 text-white"
-            }`}
-          >
-            {stickyAdded ? (
-              <>
-                <FiCheck className="text-xs" />
-                <span>Added</span>
-              </>
-            ) : (
-              <>
-                <FiShoppingCart className="text-xs" />
-                <span>Add</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={handleStickyBuyNow}
-            className="px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
-          >
-            <FiZap className="text-amber-400 text-xs" />
-            <span>Buy</span>
-          </button>
+          {isUaeExportOnly ? (
+            <button
+              type="button"
+              onClick={() =>
+                setRfqTarget({
+                  open: true,
+                  product: `${product.name} (Dubai Re-Export Quote)`,
+                })
+              }
+              className="px-3.5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <FiGlobe className="text-xs" />
+              <span>Export Quote</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleStickyAdd}
+                className={`px-3 py-2.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
+                  stickyAdded
+                    ? "bg-emerald-600 text-white"
+                    : "bg-sky-700 hover:bg-sky-800 text-white"
+                }`}
+              >
+                {stickyAdded ? (
+                  <>
+                    <FiCheck className="text-xs" />
+                    <span>Added</span>
+                  </>
+                ) : (
+                  <>
+                    <FiShoppingCart className="text-xs" />
+                    <span>Add</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleStickyBuyNow}
+                className="px-3 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <FiZap className="text-amber-400 text-xs" />
+                <span>Buy</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 

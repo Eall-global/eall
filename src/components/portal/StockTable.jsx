@@ -30,6 +30,7 @@ import { AedSymbol, AedPrice } from "../common/AedSymbol";
 import ProductLedgerDrawer from "./ProductLedgerDrawer";
 import PortalKpiGrid from "./PortalKpiGrid";
 import { PortalFilterMenu, ActiveFilterChips } from "./PortalFilterMenu";
+import { is2GExportOnlyItem } from "../../utils/exportRestriction";
 
 const StockTable = ({
   stock = [],
@@ -75,6 +76,7 @@ const StockTable = ({
   const [editOriginalPrice, setEditOriginalPrice] = useState("");
   const [editQty, setEditQty] = useState("");
   const [editAlert, setEditAlert] = useState("");
+  const [editUaeExportOnly, setEditUaeExportOnly] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // Pagination State & Ref (keyed to filters to avoid useEffect setState)
@@ -97,6 +99,7 @@ const StockTable = ({
   const [newPrice, setNewPrice] = useState(0);
   const [newOriginalPrice] = useState(0);
   const [newAlert, setNewAlert] = useState(3);
+  const [newUaeExportOnly, setNewUaeExportOnly] = useState(false);
 
   const handleImageFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -184,6 +187,7 @@ const StockTable = ({
       )
         return false;
       if (statusFilter === "in-stock" && item.quantity === 0) return false;
+      if (statusFilter === "export-only" && !is2GExportOnlyItem(item)) return false;
 
       return true;
     });
@@ -271,6 +275,15 @@ const StockTable = ({
           { value: "in-stock", label: "In Stock", count: inStockCount },
           { value: "low-stock", label: "Low Stock", count: lowStockCount },
           { value: "out-of-stock", label: "Out of Stock", count: outOfStockCount },
+          ...(activeLocationCode === "AE" || activeLocationCode === "ALL"
+            ? [
+                {
+                  value: "export-only",
+                  label: "2G Export Only (UAE)",
+                  count: stock.filter((s) => is2GExportOnlyItem(s)).length,
+                },
+              ]
+            : []),
         ],
       },
       {
@@ -308,7 +321,7 @@ const StockTable = ({
         ],
       },
     ];
-  }, [stock, brands, categories, brandFilter, categoryFilter, statusFilter, sortBy]);
+  }, [stock, brands, categories, brandFilter, categoryFilter, statusFilter, sortBy, activeLocationCode]);
 
   const handleResetFilters = () => {
     setBrandFilter("All");
@@ -401,6 +414,7 @@ const StockTable = ({
     setEditOriginalPrice(item.originalPrice ?? "");
     setEditQty(item.quantity ?? 0);
     setEditAlert(item.minAlert ?? 3);
+    setEditUaeExportOnly(is2GExportOnlyItem(item));
   };
 
   // Live Auto-reconcile Selling Price when Cost or Margin changes
@@ -447,6 +461,7 @@ const StockTable = ({
           originalPrice: original,
           quantity: editQty,
           minAlert: editAlert,
+          uaeExportOnly: editUaeExportOnly,
         });
       }
       setEditingItem(null);
@@ -479,6 +494,7 @@ const StockTable = ({
       price: price,
       originalPrice: newOriginalPrice,
       minAlert: newAlert,
+      uaeExportOnly: newUaeExportOnly,
     });
 
     setShowAddProductModal(false);
@@ -489,6 +505,7 @@ const StockTable = ({
     setNewCostPrice(0);
     setNewMargin(0);
     setNewPrice(0);
+    setNewUaeExportOnly(false);
     if (onStockChanged) onStockChanged();
     if (onStockUpdated) onStockUpdated();
   };
@@ -855,21 +872,34 @@ const StockTable = ({
                         </div>
                       </td>
 
-                      {/* Status Badge */}
+                      {/* Status Badge + UAE 2G Export-Only Indicator */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        {isOutOfStock ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-bold">
-                            <FiXCircle /> Out
-                          </span>
-                        ) : isLowStock ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-bold">
-                            <FiAlertTriangle /> Low ({item.quantity})
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-                            <FiCheckCircle /> In Stock
-                          </span>
-                        )}
+                        <div className="inline-flex flex-col items-center gap-1">
+                          {isOutOfStock ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-bold">
+                              <FiXCircle /> Out
+                            </span>
+                          ) : isLowStock ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-bold">
+                              <FiAlertTriangle /> Low ({item.quantity})
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                              <FiCheckCircle /> In Stock
+                            </span>
+                          )}
+
+                          {(activeLocationCode === "AE" || activeLocationCode === "ALL") &&
+                            is2GExportOnlyItem(item) && (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-300/80 dark:border-amber-500/30 text-[10px] font-extrabold"
+                                title="2G GSM Device — For Re-Export Outside UAE Only (TDRA)"
+                              >
+                                <FiGlobe className="text-[9.5px]" />
+                                <span>2G · Export Only</span>
+                              </span>
+                            )}
+                        </div>
                       </td>
 
                       {/* Actions: Request Transfer + Admin Edit */}
@@ -1165,6 +1195,26 @@ const StockTable = ({
                 </div>
               </div>
 
+              {/* UAE 2G Re-Export Restriction Toggle (Shown on AE / ALL HQ) */}
+              {(activeLocationCode === "AE" || activeLocationCode === "ALL") && (
+                <label className="p-3 bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/25 rounded-xl flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editUaeExportOnly}
+                    onChange={(e) => setEditUaeExportOnly(e.target.checked)}
+                    className="mt-0.5 rounded text-amber-600 cursor-pointer"
+                  />
+                  <div className="text-xs">
+                    <span className="font-bold text-amber-950 dark:text-amber-200 block">
+                      UAE Market: For Export Only (2G / Non-TDRA Local Network)
+                    </span>
+                    <span className="text-[10.5px] text-amber-800/85 dark:text-amber-300/80 block mt-0.5">
+                      Marks this item as &ldquo;2G · Export Only&rdquo; on the UAE (/ae) storefront while keeping normal retail checkout active in Africa &amp; export branches.
+                    </span>
+                  </div>
+                </label>
+              )}
+
               {/* Live sync note */}
               <div className="p-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 font-medium">
                 <FiGlobe className="text-sky-600 dark:text-sky-400 text-xs shrink-0" />
@@ -1379,6 +1429,23 @@ const StockTable = ({
                   className="w-20 py-1.5 px-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg font-mono text-xs text-center font-bold outline-none focus:border-sky-600 dark:focus:border-sky-500"
                 />
               </div>
+
+              <label className="p-3 bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/25 rounded-2xl flex items-start gap-2.5 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={newUaeExportOnly}
+                  onChange={(e) => setNewUaeExportOnly(e.target.checked)}
+                  className="mt-0.5 rounded text-amber-600 cursor-pointer"
+                />
+                <div>
+                  <span className="font-bold text-amber-950 dark:text-amber-200 block">
+                    UAE Export Only (2G GSM Feature Phone)
+                  </span>
+                  <span className="text-[10.5px] text-amber-800/85 dark:text-amber-300/80 block mt-0.5">
+                    Restricts UAE domestic SIM usage and routes UAE storefront buyers to B2B Export Inquiry.
+                  </span>
+                </div>
+              </label>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button

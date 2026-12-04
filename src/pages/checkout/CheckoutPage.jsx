@@ -36,6 +36,7 @@ import {
 import OrderSuccessModal from "../../components/checkout/OrderSuccessModal";
 import { AedPrice } from "../../components/common/AedSymbol";
 import CountryFlag from "../../components/common/CountryFlag";
+import { isExportOnlyForCountry } from "../../utils/exportRestriction";
 
 const COUNTRIES = [
   "United Arab Emirates",
@@ -1539,6 +1540,17 @@ const CheckoutPage = () => {
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3">
                 Payment summary
               </h3>
+
+              {/* UAE 2G Export-Only Notice (If customer switched to AE with 2G phones in cart) */}
+              {activeCountry.code === "AE" &&
+                items.some((it) => isExportOnlyForCountry(it, "AE")) && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed">
+                    <strong className="font-extrabold block text-amber-900">
+                      🌍 Export Declaration — 2G Feature Phone(s) in Cart
+                    </strong>
+                    2G GSM models in your cart do not operate on local UAE SIM networks (TDRA) and are supplied strictly for re-export outside the UAE.
+                  </div>
+                )}
 
               {/* Line Items preview */}
               <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 pr-1 text-xs">

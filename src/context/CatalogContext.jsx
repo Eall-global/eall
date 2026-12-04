@@ -7,6 +7,7 @@ import {
   DEFAULT_LOCATIONS,
   convertAedToLocalPrice,
 } from "../config/locationsConfig";
+import { is2GExportOnlyItem } from "../utils/exportRestriction";
 
 const CatalogContext = createContext(null);
 
@@ -681,12 +682,29 @@ export const CatalogProvider = ({ children }) => {
         : 0;
 
       const availabilityInfo = computeLiveAvailability(localQty, minAlert, isStrictLocalCountry);
+      const uaeExportOverride =
+        typeof activeLiveTier?.uaeExportOnly === "boolean"
+          ? activeLiveTier.uaeExportOnly
+          : typeof directItem?.uaeExportOnly === "boolean"
+          ? directItem.uaeExportOnly
+          : prod.uaeExportOnly;
+      const is2GExportOnly = is2GExportOnlyItem({
+        ...prod,
+        sku: cleanSku,
+        activeStockSku,
+        activeStockName: bestInStockVariant?.name || prod.name,
+        uaeExportOnly: uaeExportOverride,
+        liveVariants,
+      });
 
       return {
         ...prod,
         sku: cleanSku,
         activeStockSku,
         activeStockName: bestInStockVariant?.name || prod.name,
+        uaeExportOnly: uaeExportOverride,
+        is2GExportOnly,
+        isUaeExportOnly: countryCode === "AE" && is2GExportOnly,
         storagePricing: resolvedStoragePricing || prod.storagePricing,
         storagePricingAed: resolvedStoragePricingAed,
         liveQuantity: localQty,
@@ -752,11 +770,19 @@ export const CatalogProvider = ({ children }) => {
       const catLabel = String(item.category || "Mobile Devices").trim();
       const slug = itemSku.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
+      const isCustom2GExport = is2GExportOnlyItem({
+        ...item,
+        sku: itemSku,
+      });
+
       customStockProducts.push({
         id: `custom-${itemSku}`,
         sku: itemSku,
         activeStockSku: itemSku,
         activeStockName: item.name || itemSku,
+        uaeExportOnly: item.uaeExportOnly,
+        is2GExportOnly: isCustom2GExport,
+        isUaeExportOnly: countryCode === "AE" && isCustom2GExport,
         slug,
         name: item.name || itemSku,
         shortName: item.name || itemSku,
